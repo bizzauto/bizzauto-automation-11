@@ -10,7 +10,7 @@ import {
   Wifi, WifiOff, QrCode, Smartphone, LogOut, Link2,
   Star, Tag, Calendar, BarChart3, ExternalLink,
   AlertCircle, CheckCircle, VolumeX
-, Loader, Server, LayoutGrid} from 'lucide-react';
+, Loader, Server, LayoutGrid, GitBranch, Sparkles} from 'lucide-react';
 import apiClient, { whatsappAPI } from '../lib/api';
 import { useIsMobile } from '../hooks/useViewport';
 import { useToast } from './Toast';
@@ -2186,6 +2186,25 @@ const WhatsAppSettingsView: React.FC = () => {
   const [hideVirtual, setHideVirtual] = useState(() => getWAHide(WA_HIDE_VIRTUAL_KEY));
   const [hideEvolution, setHideEvolution] = useState(() => getWAHide(WA_HIDE_EVOLUTION_KEY));
 
+  // Lead pipeline (auto automation) settings
+  const [pipeline, setPipeline] = useState<any>(null);
+  const [pipelineSaving, setPipelineSaving] = useState(false);
+  useEffect(() => {
+    let mounted = true;
+    apiClient.get('/business/pipeline-settings')
+      .then((r) => { if (mounted && r.data?.success) setPipeline(r.data.data); })
+      .catch(() => {});
+    return () => { mounted = false; };
+  }, []);
+  const savePipeline = async () => {
+    if (!pipeline) return;
+    setPipelineSaving(true);
+    try {
+      const r = await apiClient.put('/business/pipeline-settings', pipeline);
+      if (r.data?.success) setPipeline(r.data.data);
+    } catch { /* ignore */ } finally { setPipelineSaving(false); }
+  };
+
   return (
     <div className="flex-1 flex flex-col bg-gray-50 dark:bg-gray-900">
       <div className="bg-white dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700 px-4 sm:px-5 md:px-6 py-4">
@@ -2275,6 +2294,129 @@ const WhatsAppSettingsView: React.FC = () => {
                 </button>
               </div>
             </div>
+          </div>
+
+          {/* Lead Pipeline (Auto Automation) */}
+          <div className="bg-white dark:bg-gray-800 rounded-2xl border border-gray-200 dark:border-gray-700 p-4 sm:p-5 md:p-6">
+            <div className="flex items-center gap-3 mb-1">
+              <div className="w-10 h-10 bg-amber-100 dark:bg-amber-900/30 rounded-lg flex items-center justify-center"><GitBranch size={20} className="text-amber-600 dark:text-amber-400" /></div>
+              <div>
+                <h3 className="font-semibold text-gray-900 dark:text-white">Lead Pipeline (Auto Automation)</h3>
+                <p className="text-xs text-gray-500 dark:text-gray-400">Naya WhatsApp lead aate hi ek hi engine se: score → hot/warm label → follow-up schedule → rating request</p>
+              </div>
+            </div>
+
+            {pipeline && (
+              <>
+                <div className="mt-4 space-y-3">
+                  <div className="flex items-center justify-between p-3 rounded-xl border border-gray-200 dark:border-gray-700">
+                    <div className="flex items-center gap-3">
+                      <Sparkles size={18} className="text-amber-600 dark:text-amber-400" />
+                      <div>
+                        <p className="text-sm font-medium text-gray-900 dark:text-white">Auto Score & Label</p>
+                        <p className="text-xs text-gray-500 dark:text-gray-400">Har naye lead ko Hot / Warm / Cold label (AI scoring)</p>
+                      </div>
+                    </div>
+                    <button
+                      onClick={() => setPipeline({ ...pipeline, autoScore: !pipeline.autoScore })}
+                      className={`relative w-12 h-6 rounded-full transition-colors ${pipeline.autoScore ? 'bg-green-500' : 'bg-gray-300'}`}
+                    >
+                      <div className={`absolute w-5 h-5 bg-white dark:bg-gray-300 rounded-full top-0.5 transition-transform shadow-sm ${pipeline.autoScore ? 'translate-x-6' : 'translate-x-0.5'}`} />
+                    </button>
+                  </div>
+
+                  <div className="flex items-center justify-between p-3 rounded-xl border border-gray-200 dark:border-gray-700">
+                    <div className="flex items-center gap-3">
+                      <Calendar size={18} className="text-amber-600 dark:text-amber-400" />
+                      <div>
+                        <p className="text-sm font-medium text-gray-900 dark:text-white">Auto Follow-Up Schedule</p>
+                        <p className="text-xs text-gray-500 dark:text-gray-400">Pehli baat ke baad follow-up chain schedule hota hai</p>
+                      </div>
+                    </div>
+                    <button
+                      onClick={() => setPipeline({ ...pipeline, autoFollowUp: !pipeline.autoFollowUp })}
+                      className={`relative w-12 h-6 rounded-full transition-colors ${pipeline.autoFollowUp ? 'bg-green-500' : 'bg-gray-300'}`}
+                    >
+                      <div className={`absolute w-5 h-5 bg-white dark:bg-gray-300 rounded-full top-0.5 transition-transform shadow-sm ${pipeline.autoFollowUp ? 'translate-x-6' : 'translate-x-0.5'}`} />
+                    </button>
+                  </div>
+                  {pipeline.autoFollowUp && (
+                    <div className="grid grid-cols-2 gap-3 pl-2">
+                      <div>
+                        <label className="block text-[11px] font-medium text-gray-500 dark:text-gray-400 mb-1">Pehla follow-up (ghante)</label>
+                        <input
+                          type="number" min={1} max={168}
+                          value={pipeline.followUpDelayHours ?? 24}
+                          onChange={(e) => setPipeline({ ...pipeline, followUpDelayHours: parseInt(e.target.value) || 24 })}
+                          className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg text-sm focus:ring-2 focus:ring-amber-500"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-medium text-gray-500 dark:text-gray-400 mb-1">Max follow-ups</label>
+                        <input
+                          type="number" min={1} max={10}
+                          value={pipeline.maxFollowUps ?? 3}
+                          onChange={(e) => setPipeline({ ...pipeline, maxFollowUps: parseInt(e.target.value) || 3 })}
+                          className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg text-sm focus:ring-2 focus:ring-amber-500"
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="flex items-center justify-between p-3 rounded-xl border border-gray-200 dark:border-gray-700">
+                    <div className="flex items-center gap-3">
+                      <Star size={18} className="text-amber-600 dark:text-amber-400" />
+                      <div>
+                        <p className="text-sm font-medium text-gray-900 dark:text-white">Rating Request</p>
+                        <p className="text-xs text-gray-500 dark:text-gray-400">Kuch messages ke baad rating poochne ka message</p>
+                      </div>
+                    </div>
+                    <button
+                      onClick={() => setPipeline({ ...pipeline, ratingRequest: !pipeline.ratingRequest })}
+                      className={`relative w-12 h-6 rounded-full transition-colors ${pipeline.ratingRequest ? 'bg-green-500' : 'bg-gray-300'}`}
+                    >
+                      <div className={`absolute w-5 h-5 bg-white dark:bg-gray-300 rounded-full top-0.5 transition-transform shadow-sm ${pipeline.ratingRequest ? 'translate-x-6' : 'translate-x-0.5'}`} />
+                    </button>
+                  </div>
+                  {pipeline.ratingRequest && (
+                    <div className="pl-2">
+                      <label className="block text-[11px] font-medium text-gray-500 dark:text-gray-400 mb-1">Kitne inbound messages ke baad poochein</label>
+                      <input
+                        type="number" min={1} max={20}
+                        value={pipeline.ratingAfterMessages ?? 2}
+                        onChange={(e) => setPipeline({ ...pipeline, ratingAfterMessages: parseInt(e.target.value) || 2 })}
+                        className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg text-sm focus:ring-2 focus:ring-amber-500"
+                      />
+                    </div>
+                  )}
+
+                  <div className="flex items-center justify-between p-3 rounded-xl border border-gray-200 dark:border-gray-700">
+                    <div className="flex items-center gap-3">
+                      <Star size={18} className="text-emerald-600 dark:text-emerald-400" />
+                      <div>
+                        <p className="text-sm font-medium text-gray-900 dark:text-white">QR Review Auto-Reply (In-App)</p>
+                        <p className="text-xs text-gray-500 dark:text-gray-400">Google review ka reply app ke andar hi (n8n ki zaroorat nahi)</p>
+                      </div>
+                    </div>
+                    <button
+                      onClick={() => setPipeline({ ...pipeline, reviewReply: !pipeline.reviewReply })}
+                      className={`relative w-12 h-6 rounded-full transition-colors ${pipeline.reviewReply ? 'bg-green-500' : 'bg-gray-300'}`}
+                    >
+                      <div className={`absolute w-5 h-5 bg-white dark:bg-gray-300 rounded-full top-0.5 transition-transform shadow-sm ${pipeline.reviewReply ? 'translate-x-6' : 'translate-x-0.5'}`} />
+                    </button>
+                  </div>
+                </div>
+
+                <button
+                  onClick={savePipeline}
+                  disabled={pipelineSaving}
+                  className="mt-4 w-full px-4 py-2.5 bg-amber-600 text-white rounded-xl hover:bg-amber-700 transition-colors font-semibold flex items-center justify-center gap-2 disabled:opacity-60"
+                >
+                  {pipelineSaving ? <Loader size={16} className="animate-spin" /> : <CheckCircle size={16} />}
+                  {pipelineSaving ? 'Saving...' : 'Save Pipeline Settings'}
+                </button>
+              </>
+            )}
           </div>
 
           {/* Anti-Ban Protection */}

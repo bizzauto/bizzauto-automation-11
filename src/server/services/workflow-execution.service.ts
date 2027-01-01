@@ -43,7 +43,11 @@ async function executeNode(
     case 'trigger':
     case 'ai_reply':
     case 'ai_response':
-    case 'ai_score_lead': {
+    case 'ai_score_lead':
+    case 'score_lead':
+    case 'schedule_followup':
+    case 'send_rating':
+    case 'review_reply': {
       // §44 slices 3+5/6: all action nodes migrated to workflow/handlers/registry.ts
       const { nodeHandlers } = await import('./workflow/handlers/registry.js');
       const handler = nodeHandlers[nodeType];

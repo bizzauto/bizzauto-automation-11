@@ -97,9 +97,68 @@ export class FollowUpEngineService {
           messageType: nextFollowUpType,
           message,
           status: 'pending',
+          scheduledAt: new Date(Date.now() + delayMs),
         },
       });
 
+      scheduled++;
+    }
+
+    return { scheduled };
+  }
+
+  /**
+   * Schedule follow-ups for a single contact (unified inbound pipeline).
+   * Creates followup_1..N rows up-front with exponential delays; skips contacts
+   * that already replied or already have follow-ups scheduled.
+   */
+  static async scheduleFollowUpsForContact(params: {
+    businessId: string;
+    campaignId: string;
+    contactId: string;
+    rules?: Partial<FollowUpRule>;
+  }): Promise<{ scheduled: number }> {
+    const { businessId, campaignId, contactId, rules: customRules } = params;
+    const rules = { ...DEFAULT_RULES, ...customRules };
+
+    // Skip if the contact already replied in this campaign
+    const hasReplied = await prisma.outreachLog.findFirst({
+      where: { campaignId, contactId, status: 'replied' },
+    });
+    if (hasReplied) return { scheduled: 0 };
+
+    const contact = await prisma.contact.findUnique({ where: { id: contactId } });
+    if (!contact) return { scheduled: 0 };
+
+    const existingCount = await prisma.outreachLog.count({
+      where: { campaignId, contactId, messageType: { startsWith: 'followup_' } },
+    });
+
+    let scheduled = 0;
+    for (let i = existingCount + 1; i <= rules.maxFollowUps; i++) {
+      const nextFollowUpType = `followup_${i}`;
+      const already = await prisma.outreachLog.findFirst({
+        where: { campaignId, contactId, messageType: nextFollowUpType },
+      });
+      if (already) continue;
+
+      const template = rules.templates[i - 1] || rules.templates[rules.templates.length - 1];
+      const message = await this.generateFollowUpMessage(contact, template, i);
+
+      const maxDelay = 7 * 24 * 60 * 60 * 1000; // 7 days
+      const delayMs = Math.min(rules.delayHours * Math.pow(2, i - 1) * 60 * 60 * 1000, maxDelay);
+
+      await prisma.outreachLog.create({
+        data: {
+          campaignId,
+          contactId,
+          businessId,
+          messageType: nextFollowUpType,
+          message,
+          status: 'pending',
+          scheduledAt: new Date(Date.now() + delayMs),
+        },
+      });
       scheduled++;
     }
 
@@ -113,6 +172,9 @@ export class FollowUpEngineService {
         businessId,
         messageType: { startsWith: 'followup_' },
         status: 'pending',
+        // Due now — respects the per-log scheduledAt delay (legacy rows with
+        // null scheduledAt are treated as immediately due).
+        OR: [{ scheduledAt: null }, { scheduledAt: { lte: new Date() } }],
       },
       include: { contact: true, campaign: true },
       take: 10,

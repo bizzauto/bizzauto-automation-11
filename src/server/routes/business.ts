@@ -195,4 +195,26 @@ router.post('/pipelines', authenticate, async (req: any, res: any) => {
   }
 });
 
+// Get lead pipeline settings (auto score / follow-up / rating / review reply)
+router.get('/pipeline-settings', authenticate, async (req: any, res: any) => {
+  try {
+    const { getPipelineSettings } = await import('../services/inbound-pipeline.service.js');
+    const settings = await getPipelineSettings(req.user?.businessId);
+    res.json({ success: true, data: settings });
+  } catch (error: any) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+// Update lead pipeline settings
+router.put('/pipeline-settings', authenticate, async (req: any, res: any) => {
+  try {
+    const { savePipelineSettings } = await import('../services/inbound-pipeline.service.js');
+    const settings = await savePipelineSettings(req.user?.businessId, req.body);
+    res.json({ success: true, data: settings });
+  } catch (error: any) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
 export default router;

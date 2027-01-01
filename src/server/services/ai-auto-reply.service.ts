@@ -187,6 +187,15 @@ export async function handleIncomingMessage(
       console.error('[AutoReply] Workflow trigger failed:', err.message);
     }
 
+    // 6. Unified inbound pipeline: hot/warm label, follow-up schedule, rating
+    //    request — same engine for Evolution QR, Meta and virtual numbers.
+    try {
+      const { runInboundPipeline } = await import('./inbound-pipeline.service.js');
+      await runInboundPipeline(businessId, contact.id, senderPhone, messageText);
+    } catch (err: any) {
+      console.warn('[Pipeline] inbound pipeline failed:', err?.message);
+    }
+
     if (result.replied) {
       const timestamps = autoReplyRateMap.get(rateKey) || [];
       timestamps.push(Date.now());

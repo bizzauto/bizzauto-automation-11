@@ -902,7 +902,7 @@ app.use('/api/metrics', metricsRoutes);
     reviewPassRunning = true;
     try {
       const { runReviewQrAutoReplyPass } = await import('./services/review-qr-auto-reply.service.js');
-      const outcomes = await runReviewQrAutoReplyPass(true);
+      const outcomes = await runReviewQrAutoReplyPass(false);
       const replied = (outcomes || []).filter((o: any) => o?.replied).length;
       if (replied > 0) console.log(`[ReviewQrPass] ${replied} review reply/replies posted`);
     } catch (err: any) {

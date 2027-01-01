@@ -201,6 +201,95 @@ export const nodeHandlers: Record<string, NodeHandler> = {
       return { scored: false, error: err?.message };
     }
   },
+
+  // ==== Pipeline nodes (§44 power-ups: the visual workflow drives the
+  // same unified pipeline as the automatic inbound pipeline) ====
+
+  /** Full hot/warm/cold scoring + label via the shared scoring service */
+  score_lead: async ({ contactId, businessId }) => {
+    try {
+      const { AiLeadScoringService } = await import('../../ai-lead-scoring.service.js');
+      const { score, category } = await AiLeadScoringService.scoreContact(contactId as string, businessId as string);
+      const contact = await prisma.contact.findUnique({ where: { id: contactId }, select: { tags: true } });
+      const tags = ((contact?.tags as string[]) || []).filter((t) => !/^(hot|warm|cold)( lead)?$/i.test(t));
+      tags.push(category === 'hot' ? 'Hot Lead' : category === 'warm' ? 'Warm Lead' : 'Cold Lead');
+      await prisma.contact.update({ where: { id: contactId }, data: { tags } });
+      return { scored: true, score, category, tags };
+    } catch (err: any) {
+      return { scored: false, error: err?.message };
+    }
+  },
+
+  /** Schedule the follow-up chain (delayHours / maxFollowUps / message) */
+  schedule_followup: async ({ contactId, businessId, data }) => {
+    try {
+      const { FollowUpEngineService } = await import('../../followup-engine.service.js');
+      const { ensurePipelineCampaign } = await import('../../inbound-pipeline.service.js');
+      const campaign = await ensurePipelineCampaign(businessId as string);
+      const { scheduled } = await FollowUpEngineService.scheduleFollowUpsForContact({
+        businessId: businessId as string,
+        campaignId: campaign.id,
+        contactId: contactId as string,
+        rules: {
+          delayHours: Number(data.delayHours) || 24,
+          maxFollowUps: Number(data.maxFollowUps) || 3,
+          ...(data.message ? { templates: [String(data.message)] } : {}),
+        },
+      });
+      return { scheduled };
+    } catch (err: any) {
+      return { scheduled: 0, error: err?.message };
+    }
+  },
+
+  /** Send the rating request message (once per contact) */
+  send_rating: async ({ businessId, contactId, phone, data }) => {
+    try {
+      const { WhatsAppSendRouter } = await import('../../whatsapp-send-router.service.js');
+      const msg = String(
+        data.message ||
+          'Thank you for your time! 🙏 We would love your feedback — please rate our service 1-5 (just reply with a number).'
+      );
+      const to = data.to || phone;
+      if (!to) return { sent: false, error: 'No phone number' };
+      await WhatsAppSendRouter.sendText(businessId as string, to, msg, { contactId });
+      if (contactId) {
+        const contact = await prisma.contact.findUnique({ where: { id: contactId }, select: { tags: true } });
+        const tags = (contact?.tags as string[]) || [];
+        if (!tags.includes('rating_requested')) {
+          await prisma.contact.update({ where: { id: contactId }, data: { tags: [...tags, 'rating_requested'] } });
+        }
+        await prisma.message.create({
+          data: {
+            businessId: businessId as string,
+            contactId,
+            direction: 'outbound',
+            type: 'text',
+            content: msg,
+            status: 'sent',
+            metadata: { pipeline: 'rating_request' },
+          },
+        });
+      }
+      return { sent: true, to };
+    } catch (err: any) {
+      return { sent: false, error: err?.message };
+    }
+  },
+
+  /** Run the Google review auto-reply pass (in-app, via GBP API) */
+  review_reply: async ({ businessId }) => {
+    try {
+      const { runReviewQrAutoReplyPass } = await import('../../review-qr-auto-reply.service.js');
+      const outcomes = await runReviewQrAutoReplyPass(false);
+      return {
+        replied: (outcomes || []).filter((o: any) => o?.replied).length,
+        total: (outcomes || []).length,
+      };
+    } catch (err: any) {
+      return { replied: 0, error: err?.message };
+    }
+  },
 };
 
 /** AI reply/response — now routed through the AI Gateway (§9): fallback +

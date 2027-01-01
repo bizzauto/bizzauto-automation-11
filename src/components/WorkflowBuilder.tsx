@@ -32,7 +32,7 @@ import {
   MessageCircle, Hash, Globe, Webhook, Workflow, Power, PowerOff,
   TestTube, Edit3, Eye, Copy, AlertCircle, Info, ChevronLeft,
   Wand2, BarChart3, TrendingUp, Calendar,
-  ShoppingCart, CreditCard, Users, Activity, Target,
+  ShoppingCart, CreditCard, Users, Activity, Target, Star,
   type LucideIcon,
 } from 'lucide-react';
 import { useToast } from './Toast';
@@ -64,7 +64,11 @@ type ActionType =
   | 'webhook'
   | 'notify_team'
   | 'add_activity'
-  | 'create_deal';
+  | 'create_deal'
+  | 'score_lead'
+  | 'schedule_followup'
+  | 'send_rating'
+  | 'review_reply';
 type ConditionType = 'if_else' | 'wait_delay';
 type AINodeType =
   | 'ai_reply'
@@ -121,6 +125,10 @@ const NODE_TEMPLATES: NodeTemplate[] = [
   { type: 'notify_team', label: 'Notify Team', category: 'action', icon: Users, color: 'text-blue-400', bgColor: 'bg-blue-500/10', borderColor: 'border-blue-500/30', description: 'Send team notification' },
   { type: 'add_activity', label: 'Add Activity', category: 'action', icon: Activity, color: 'text-blue-400', bgColor: 'bg-blue-500/10', borderColor: 'border-blue-500/30', description: 'Log contact activity' },
   { type: 'create_deal', label: 'Create Deal', category: 'action', icon: Target, color: 'text-blue-400', bgColor: 'bg-blue-500/10', borderColor: 'border-blue-500/30', description: 'Create a new deal' },
+  { type: 'score_lead', label: 'Score & Label Lead', category: 'action', icon: Target, color: 'text-blue-400', bgColor: 'bg-blue-500/10', borderColor: 'border-blue-500/30', description: 'Auto-score lead and tag Hot / Warm / Cold' },
+  { type: 'schedule_followup', label: 'Schedule Follow-Ups', category: 'action', icon: Calendar, color: 'text-blue-400', bgColor: 'bg-blue-500/10', borderColor: 'border-blue-500/30', description: 'Schedule the follow-up chain (delay + count)' },
+  { type: 'send_rating', label: 'Send Rating Request', category: 'action', icon: Star, color: 'text-blue-400', bgColor: 'bg-blue-500/10', borderColor: 'border-blue-500/30', description: 'Ask customer to rate your service' },
+  { type: 'review_reply', label: 'Reply to Google Reviews', category: 'action', icon: Star, color: 'text-blue-400', bgColor: 'bg-blue-500/10', borderColor: 'border-blue-500/30', description: 'Run in-app auto-reply to Google reviews' },
 
   // Conditions
   { type: 'if_else', label: 'If / Else', category: 'condition', icon: GitBranch, color: 'text-amber-400', bgColor: 'bg-amber-500/10', borderColor: 'border-amber-500/30', description: 'Branch based on conditions' },
@@ -798,6 +806,67 @@ function renderConfigFields(
             <label className="text-xs text-gray-400">Auto-update contact field</label>
           </div>
         </>
+      );
+
+    case 'schedule_followup':
+      return (
+        <>
+          <div>
+            <label className="block text-xs font-medium text-gray-400 mb-1">First follow-up delay (hours)</label>
+            <input
+              type="number"
+              value={(cfg.delayHours as number) || 24}
+              onChange={(e) => updateConfig('delayHours', parseInt(e.target.value) || 24)}
+              min={1}
+              max={168}
+              className="w-full px-3 py-2 bg-gray-800 border border-gray-700 rounded-lg text-sm text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-gray-400 mb-1">Max follow-ups</label>
+            <input
+              type="number"
+              value={(cfg.maxFollowUps as number) || 3}
+              onChange={(e) => updateConfig('maxFollowUps', parseInt(e.target.value) || 3)}
+              min={1}
+              max={10}
+              className="w-full px-3 py-2 bg-gray-800 border border-gray-700 rounded-lg text-sm text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-gray-400 mb-1">Message (optional — blank = AI-generated)</label>
+            <textarea
+              value={(cfg.message as string) || ''}
+              onChange={(e) => updateConfig('message', e.target.value)}
+              rows={2}
+              placeholder="Hi {{contact.name}}, following up..."
+              className="w-full px-3 py-2 bg-gray-800 border border-gray-700 rounded-lg text-sm text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+          </div>
+        </>
+      );
+
+    case 'send_rating':
+      return (
+        <div>
+          <label className="block text-xs font-medium text-gray-400 mb-1">Rating request message</label>
+          <textarea
+            value={(cfg.message as string) || ''}
+            onChange={(e) => updateConfig('message', e.target.value)}
+            rows={3}
+            placeholder="Thank you! Please rate our service 1-5..."
+            className="w-full px-3 py-2 bg-gray-800 border border-gray-700 rounded-lg text-sm text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-blue-500"
+          />
+        </div>
+      );
+
+    case 'score_lead':
+    case 'review_reply':
+      return (
+        <div className="text-xs text-gray-400 space-y-1">
+          <p className="flex items-center gap-1.5"><Info size={14} /> Score &amp; Label: contact par Hot / Warm / Cold tag lagata hai.</p>
+          <p className="flex items-center gap-1.5"><Info size={14} /> Review Reply: Google reviews pe in-app auto-reply chlata hai.</p>
+        </div>
       );
 
     case 'message_received':

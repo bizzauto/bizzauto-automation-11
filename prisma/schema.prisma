@@ -60,6 +60,7 @@ model Business {
   brandColors                 Json?
   avaSettings                 Json?
   aiAutoReplyEnabled          Boolean                 @default(false)
+  pipelineSettings            Json?
   timezone                    String                  @default("Asia/Kolkata")
   contactsLimit               Int                     @default(500)
   messagesLimit               Int                     @default(1000)
@@ -2822,6 +2823,7 @@ model OutreachLog {
   readAt        DateTime?
   repliedAt     DateTime?
   replyContent  String?
+  scheduledAt   DateTime?
   createdAt     DateTime         @default(now())
   business      Business         @relation(fields: [businessId], references: [id])
   campaign      OutreachCampaign @relation(fields: [campaignId], references: [id])
