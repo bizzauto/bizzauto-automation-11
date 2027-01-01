@@ -75,8 +75,10 @@ fi
 # created), it will skip forever and queries fail with "relation does not exist".
 # `db push` reconciles the actual database state with schema.prisma, creating any
 # missing tables (e.g. AuditLog). This is idempotent and safe to run on every boot.
+# NEVER use --accept-data-loss here: if schema drift ever requires dropping
+# columns/tables, db push must refuse (non-fatal) instead of silently deleting data.
 echo "Syncing database schema (db push) to ensure all tables exist..."
-timeout 120 npx prisma db push --skip-generate --accept-data-loss 2>&1 || echo "Warning: prisma db push failed, continuing..."
+timeout 120 npx prisma db push --skip-generate 2>&1 || echo "Warning: prisma db push failed, continuing..."
 
 echo "Starting server..."
 exec node dist/server/index.js
