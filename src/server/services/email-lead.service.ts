@@ -3,6 +3,74 @@ import { prisma } from '../db.js';
 import { LeadCaptureService } from './lead-capture.service.js';
 import { imapErrorText } from './indiamart-email.service.js';
 
+// ---------------------------------------------------------------------------
+// Smart lead-extraction helpers
+// ---------------------------------------------------------------------------
+
+/** Fast-skip subjects: platform system/promo emails that are NOT buyer enquiries. */
+const NON_LEAD_SUBJECT_RE =
+  /payment|receipt|invoice|subscription|renewal|welcome|newsletter|offer|discount|promotion|promotional|listing|otp|one[\s-]?time[\s-]?password|verification|balance|refund|transaction|order\s+(?:confirmed|placed|shipped)|shipment|delivery\s+update/i;
+
+/** Collect distinct valid 10-digit Indian mobile numbers (separators allowed). */
+function collectMobiles(content: string): string[] {
+  const re = /(?:\+?91[\s.-]?)?([6-9](?:[\s.-]?\d){9})/g;
+  const seen = new Set<string>();
+  const out: string[] = [];
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(content)) !== null) {
+    const clean = m[1].replace(/[\s.-]/g, '');
+    if (/^[6-9]\d{9}$/.test(clean) && !seen.has(clean)) {
+      seen.add(clean);
+      out.push(clean);
+    }
+  }
+  return out;
+}
+
+/** Collect mobiles that follow an explicit buyer/contact label (most reliable). */
+function collectLabeledPhones(content: string): string[] {
+  const re =
+    /(?:Buyer\s*(?:Mobile|Phone|Contact|No|Number)|Mobile\s*(?:Number|No)?|Contact\s*(?:Number|No|Person)?|Phone|Tel|Telephone|Landline)\s*[:.\-]?\s*(?:\+?91[\s.-]?)?([6-9](?:[\s.-]?\d){9})/gi;
+  const seen = new Set<string>();
+  const out: string[] = [];
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(content)) !== null) {
+    const clean = m[1].replace(/[\s.-]/g, '');
+    if (/^[6-9]\d{9}$/.test(clean) && !seen.has(clean)) {
+      seen.add(clean);
+      out.push(clean);
+    }
+  }
+  return out;
+}
+
+/** Collect labelled landlines (STD code + 6-8 digits) — many business buyers give these. */
+function collectLabeledLandlines(content: string): string[] {
+  const re = /(?:Landline|Tel|Telephone|Office)\s*[:.\-]?\s*(0\d{2,4}[\s.-]?\d{6,8})/gi;
+  const seen = new Set<string>();
+  const out: string[] = [];
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(content)) !== null) {
+    const clean = m[1].replace(/[\s.-]/g, '');
+    if (clean.length >= 10 && clean.length <= 12 && !seen.has(clean)) {
+      seen.add(clean);
+      out.push(clean);
+    }
+  }
+  return out;
+}
+
+/** Find a buyer name near a phone number (for multi-buyer digest emails). */
+function nameNearPhone(content: string, phone: string): string {
+  const idx = content.indexOf(phone);
+  if (idx === -1) return '';
+  const before = content.slice(Math.max(0, idx - 260), idx);
+  const m = before.match(
+    /(?:Buyer\s+Name|Customer\s+Name|Contact\s+Person|Name|Query\s+from)\s*[:.\-]?\s*([A-Z][A-Za-z]+(?:\s+[A-Z][A-Za-z]+){0,2})/
+  );
+  return m ? m[1].trim() : '';
+}
+
 export type Platform = 'indiamart' | 'justdial' | 'tradeindia';
 
 interface ParsedLead {
@@ -362,6 +430,7 @@ export class EmailLeadService {
     processed: number;
     newLeads: number;
     skipped: number;
+    updated: number;
     errors: string[];
     leads: any[];
   }> {
@@ -369,6 +438,7 @@ export class EmailLeadService {
       processed: 0,
       newLeads: 0,
       skipped: 0,
+      updated: 0,
       errors: [] as string[],
       leads: [] as any[],
     };
@@ -462,6 +532,14 @@ export class EmailLeadService {
                       matchCount++;
                       console.log(`[${platformName}] #${matchCount}: From: ${fromAddress}, Sub: ${(parsed as any).subject}`);
 
+                      // Fast-skip platform system/promo emails (receipts,
+                      // listing updates, OTPs, offers) — not buyer enquiries.
+                      // Avoids body-parse + DB work and speeds up syncs.
+                      if (NON_LEAD_SUBJECT_RE.test(subject)) {
+                        console.log(`[${platformName}] Skipping non-lead email: ${subject}`);
+                        return;
+                      }
+
                       // CRITICAL: URL-decode email text (IndiaMART sends URL-encoded content)
                       const decodedText = this.decodeContent(emailText);
                       const decodedHtml = emailHtml ? this.htmlToText(this.decodeContent(emailHtml)) : '';
@@ -524,69 +602,121 @@ export class EmailLeadService {
                         }
                       }
 
-                      if (phone || email) {
+                      // --- Smart extraction: one email can hold several buyers ---
+                      // IndiaMART sends digests with multiple buyer requirements;
+                      // we build one candidate per distinct phone/email and
+                      // enrich (not discard) contacts that already exist.
+                      const combined = `${decodedText}\n${decodedHtml}`;
+                      const labeledMobiles = collectLabeledPhones(combined);
+                      const allMobiles = collectMobiles(combined);
+                      const mobiles = labeledMobiles.length ? labeledMobiles : allMobiles;
+                      const candidates: { name: string; phone: string; email: string }[] = [];
+
+                      if (mobiles.length) {
+                        for (const ph of mobiles) {
+                          candidates.push({
+                            name: ph === phone ? leadData?.name || '' : nameNearPhone(combined, ph),
+                            phone: ph,
+                            email: ph === phone ? email : '',
+                          });
+                        }
+                      } else if (email) {
+                        // Email-only buyer (mobile missing from body) — still a lead.
+                        candidates.push({ name: leadData?.name || '', phone: '', email });
+                      } else {
+                        // Last resort: a labelled landline (many business buyers give these).
+                        const landlines = collectLabeledLandlines(combined);
+                        if (landlines.length) {
+                          candidates.push({ name: nameNearPhone(combined, landlines[0]), phone: landlines[0], email: '' });
+                        }
+                      }
+
+                      if (candidates.length) {
                         result.processed++;
 
-                        // Check duplicate
-                        const existing = phone
-                          ? await prisma.contact.findFirst({
-                              where: { 
-                                businessId, 
-                                phone,
-                                source: platform,
-                              },
-                            })
-                          : null;
+                        for (const cand of candidates) {
+                          // Dedupe by phone OR email (email-only leads used to be
+                          // re-created on every sync — fixed).
+                          const where: any = { businessId, source: platform };
+                          where.OR = cand.phone
+                            ? [{ phone: cand.phone }, ...(cand.email ? [{ email: cand.email }] : [])]
+                            : [{ email: cand.email }];
 
-                        if (existing) {
-                          result.skipped++;
-                          console.log(`[${platformName}] Duplicate: ${phone}`);
-                          return;
-                        }
+                          const existing = await prisma.contact.findFirst({ where });
 
-                        // Use name from parser or fallback display name
-                        const name = leadData?.name || emailText.match(/Buyer\s+Name[^\n]+/i)?.[0]?.replace(/Buyer\s+Name[\s:]*/i, '').trim() || `${platformName} Customer`;
-
-                        // Capture lead
-                        let contact;
-                        if (platform === 'indiamart') {
-                          contact = await LeadCaptureService.captureIndiaMARTLead(businessId, {
-                            name,
-                            phone,
-                            email: email || undefined,
-                            product: leadData?.product || '',
-                            requirement: leadData?.requirement || '',
-                            city: leadData?.city || '',
-                          });
-                        } else if (platform === 'justdial') {
-                          contact = await LeadCaptureService.captureJustDialLead(businessId, {
-                            name,
-                            phone,
-                            email: email || undefined,
-                            service: leadData?.product || '',
-                            location: leadData?.city || '',
-                            message: leadData?.requirement || '',
-                          });
-                        } else {
-                          contact = await LeadCaptureService.captureIndiaMARTLead(businessId, {
-                            name,
-                            phone,
-                            email: email || undefined,
-                            product: leadData?.product || '',
-                            requirement: leadData?.requirement || '',
-                            city: leadData?.city || '',
-                          });
-                          if (contact) {
-                            await prisma.contact.update({
-                              where: { id: contact.id },
-                              data: { source: 'tradeindia', tags: ['TradeIndia', 'Lead'] },
-                            });
+                          if (existing) {
+                            // Enrich instead of skipping: fill missing fields,
+                            // merge latest requirement, refresh lastActivity.
+                            const meta = ((existing as any).metadata as any) || {};
+                            const merge: any = {};
+                            if (cand.email && !existing.email) merge.email = cand.email;
+                            if (cand.phone && !existing.phone) merge.phone = cand.phone;
+                            if (cand.name && (!existing.name || existing.name === `${platformName} Customer`)) merge.name = cand.name;
+                            if (leadData?.city && !existing.city) merge.city = leadData.city;
+                            if (leadData?.product || leadData?.requirement) {
+                              const nextMeta = { ...meta };
+                              if (leadData.product) nextMeta.product = leadData.product;
+                              if (leadData.requirement) nextMeta.requirement = leadData.requirement;
+                              merge.metadata = nextMeta;
+                            }
+                            if (Object.keys(merge).length) {
+                              await prisma.contact.update({
+                                where: { id: existing.id },
+                                data: { ...merge, lastActivity: new Date() },
+                              });
+                              result.updated++;
+                            } else {
+                              result.skipped++;
+                            }
+                            continue;
                           }
-                        }
 
-                        result.newLeads++;
-                        result.leads.push(contact);
-                        console.log(`[${platformName}] New lead: ${name} ${phone}`);
+                          const name =
+                            cand.name ||
+                            decodedText.match(/Buyer\s+Name[^\n]+/i)?.[0]?.replace(/Buyer\s+Name[\s:]*/i, '').trim() ||
+                            `${platformName} Customer`;
+
+                          // Capture lead
+                          let contact;
+                          if (platform === 'indiamart') {
+                            contact = await LeadCaptureService.captureIndiaMARTLead(businessId, {
+                              name,
+                              phone: cand.phone,
+                              email: cand.email || undefined,
+                              product: leadData?.product || '',
+                              requirement: leadData?.requirement || '',
+                              city: leadData?.city || '',
+                            });
+                          } else if (platform === 'justdial') {
+                            contact = await LeadCaptureService.captureJustDialLead(businessId, {
+                              name,
+                              phone: cand.phone,
+                              email: cand.email || undefined,
+                              service: leadData?.product || '',
+                              location: leadData?.city || '',
+                              message: leadData?.requirement || '',
+                            });
+                          } else {
+                            contact = await LeadCaptureService.captureIndiaMARTLead(businessId, {
+                              name,
+                              phone: cand.phone,
+                              email: cand.email || undefined,
+                              product: leadData?.product || '',
+                              requirement: leadData?.requirement || '',
+                              city: leadData?.city || '',
+                            });
+                            if (contact) {
+                              await prisma.contact.update({
+                                where: { id: contact.id },
+                                data: { source: 'tradeindia', tags: ['TradeIndia', 'Lead'] },
+                              });
+                            }
+                          }
+
+                          result.newLeads++;
+                          result.leads.push(contact);
+                          console.log(`[${platformName}] New lead: ${name} ${cand.phone || cand.email}`);
+                        }
                       } else {
                         console.log(`[${platformName}] No phone/email in email from: ${fromAddress}`);
                         console.log(`[${platformName}] RAW TEXT (first 300 chars):`, (emailText || '').substring(0, 300));

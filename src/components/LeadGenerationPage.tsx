@@ -112,7 +112,7 @@ export default function LeadGenerationPage(){
    });
    const d = await r.json();
    setSyncResult(d.data || d);
-   if (d.success) toast_(`Synced ${d.data?.newLeads || 0} new leads from ${imPlatform}!`, 'success');
+   if (d.success) toast_(`Synced ${d.data?.newLeads || 0} new leads${d.data?.updated ? ` (${d.data.updated} updated)` : ''} from ${imPlatform}!`, 'success');
    else toast_(d.error || 'Sync failed', 'error');
   } catch { toast_('Sync failed', 'error'); }
   setImSyncing(false);
@@ -232,7 +232,7 @@ export default function LeadGenerationPage(){
  const [syncResult, setSyncResult] = useState<any>(null);
  const [imSyncDays, setImSyncDays] = useState(7);
  const [imPlatform, setImPlatform] = useState('indiamart');
- const [imForm, setImForm] = useState({ imapHost: 'imap.gmail.com', imapPort: 993, email: '', password: '', useSSL: true, spreadsheetId: '', autoSync: true, syncInterval: 60 });
+ const [imForm, setImForm] = useState({ imapHost: 'imap.gmail.com', imapPort: 993, email: '', password: '', useSSL: true, spreadsheetId: '', autoSync: true, syncInterval: 10 });
   const selc="px-3 py-2.5 border border-gray-200 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-white text-sm";
   const btn="flex items-center gap-2 px-4 py-2 text-white rounded-lg transition-colors text-sm font-medium";
 
@@ -270,7 +270,7 @@ export default function LeadGenerationPage(){
     <div className="p-2 bg-white/20 rounded-lg"><Zap size={24} className="text-white"/></div>
     <div>
      <h3 className="text-white font-semibold">Email Lead Capture</h3>
-     <p className="text-white/80 text-sm">{imConfig?.configured?`Connected: ${imConfig.email}${imConfig.autoSync?` · Auto every ${imConfig.syncInterval||60} min`:' · Auto-sync OFF'}`:'Connect email to auto-capture leads from IndiaMART, JustDial, TradeIndia'}</p>
+     <p className="text-white/80 text-sm">{imConfig?.configured?`Connected: ${imConfig.email}${imConfig.autoSync?` · Auto every ${imConfig.syncInterval||10} min`:' · Auto-sync OFF'}`:'Connect email to auto-capture leads from IndiaMART, JustDial, TradeIndia'}</p>
     </div>
    </div>
    <div className="flex items-center gap-2">
@@ -310,9 +310,10 @@ export default function LeadGenerationPage(){
     </button>
    </div>
   </div>
-  {syncResult&&<div className="mt-3 grid grid-cols-3 gap-3">
+  {syncResult&&<div className="mt-3 grid grid-cols-2 sm:grid-cols-4 gap-3">
    <div className="bg-white/10 rounded-lg p-3 text-center"><p className="text-white text-xl font-bold">{syncResult.processed||0}</p><p className="text-white/70 text-xs">Emails</p></div>
    <div className="bg-white/10 rounded-lg p-3 text-center"><p className="text-white text-xl font-bold">{syncResult.newLeads||0}</p><p className="text-white/70 text-xs">New Leads</p></div>
+   <div className="bg-white/10 rounded-lg p-3 text-center"><p className="text-white text-xl font-bold">{syncResult.updated||0}</p><p className="text-white/70 text-xs">Updated</p></div>
    <div className="bg-white/10 rounded-lg p-3 text-center"><p className="text-white text-xl font-bold">{imConfig?.lastSyncAt?new Date(imConfig.lastSyncAt).toLocaleTimeString():'Never'}</p><p className="text-white/70 text-xs">Last Sync</p></div>
   </div>}
   {imConfig?.configured&&imConfig?.lastError&&(
@@ -657,6 +658,12 @@ export default function LeadGenerationPage(){
  <div className="flex items-center gap-2">
  <input type="checkbox" checked={imForm.autoSync} onChange={e=>setImForm({...imForm,autoSync:e.target.checked})} className="w-4 h-4 rounded border-gray-300"/>
  <label className="text-sm text-gray-700 dark:text-gray-300">Enable Auto-sync</label>
+ </div>
+
+ <div>
+ <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Auto-sync Every (minutes)</label>
+ <input type="number" min={5} value={imForm.syncInterval} onChange={e=>setImForm({...imForm,syncInterval:parseInt(e.target.value)||10})} className={inp} placeholder="10"/>
+ <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">Har {imForm.syncInterval||10} minute pe naye IndiaMART leads auto-fetch honge</p>
  </div>
 
  <div className="bg-yellow-50 dark:bg-yellow-900/20 border border-yellow-200 dark:border-yellow-800 rounded-lg p-3">

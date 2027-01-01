@@ -29,7 +29,10 @@ export function getIndiaMARTAutosyncState(): { lastRunByBusiness: Map<string, nu
  * Throws are caught by the caller's per-business guard.
  */
 async function runIndiaMARTSyncForBusiness(businessId: string, config: any): Promise<void> {
-  const { IndiaMARTEmailService } = await import('./indiamart-email.service.js');
+  // Use the unified EmailLeadService (same smart pipeline as manual /sync:
+  // multi-buyer extraction, landlines, email-only dedupe, non-lead subject
+  // skip, no 100-email cap, no createdAt>=since re-duplication).
+  const { EmailLeadService } = await import('./email-lead.service.js');
   const { decrypt } = await import('../utils/auth.js');
 
   const emailConfig = {
@@ -45,7 +48,7 @@ async function runIndiaMARTSyncForBusiness(businessId: string, config: any): Pro
   }
 
   const since = new Date(Date.now() - INDIA_MART_SYNC_LOOKBACK_MS);
-  await IndiaMARTEmailService.processIndiaMARTEmails(businessId, emailConfig, { since });
+  await EmailLeadService.processEmails(businessId, emailConfig, 'indiamart', { since });
 }
 
 /**
@@ -83,8 +86,8 @@ export async function indiamartAutosyncTick(): Promise<{ processed: number; erro
       continue;
     }
 
-    // Per-business throttle: respect config.syncInterval (minutes, default 60).
-    const syncIntervalMs = Math.max(1, Number(config.syncInterval) || 60) * 60 * 1000;
+    // Per-business throttle: respect config.syncInterval (minutes, default 10).
+    const syncIntervalMs = Math.max(1, Number(config.syncInterval) || 10) * 60 * 1000;
     const lastRun = lastRunByBusiness.get(businessId) || 0;
     if (now - lastRun < syncIntervalMs) {
       continue; // throttled — skip until the interval elapses

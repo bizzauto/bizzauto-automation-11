@@ -24,8 +24,8 @@ router.post('/setup', authenticate, async (req: any, res: Response) => {
       password,
       useSSL = true,
       spreadsheetId,
-      autoSync = false,
-      syncInterval = 60, // minutes
+      autoSync = true,
+      syncInterval = 10, // minutes
     } = req.body;
 
     if (!imapHost || !email || !password) {
@@ -120,7 +120,7 @@ router.get('/config', authenticate, async (req: any, res: Response) => {
         useSSL: config.useSSL,
         spreadsheetId: config.spreadsheetId,
         autoSync: config.autoSync || false,
-        syncInterval: config.syncInterval || 60,
+        syncInterval: config.syncInterval || 10,
         lastSyncAt: config.lastSyncAt || integration.lastSyncAt,
         lastError: integration.lastError || null,
         isActive: integration.isActive,
