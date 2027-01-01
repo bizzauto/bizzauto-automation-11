@@ -669,7 +669,11 @@ body {
   }
 }
 
-/* Prevent iOS bounce overscroll — REMOVED. Was breaking mobile momentum scroll. */
+/* Momentum scrolling helper used by WhatsApp chat and AuthLayout page content */
+.smooth-scroll {
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+}
 /* If you need to prevent bounce on a specific scroll container, set
    overscroll-behavior: contain on that container, NOT on html. */
 
