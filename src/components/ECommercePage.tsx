@@ -765,7 +765,7 @@ const ECommercePage: React.FC = () => {
                     <span>{importLoading ? 'Scanning...' : 'Scan'}</span>
                   </button>
                 </div>
-                <p className="text-[11px] text-gray-400 mt-1">Product list page (category/collection) sabse accha kaam karta hai. Single product page bhi chalta hai.</p>
+                <p className="text-[11px] text-gray-400 mt-1">Product list page (category/collection) sabse accha kaam karta hai. Single product page bhi chalta hai. Indiamart jaise marketplace links pe naam + image import hote hain — price nahi milta (Indiamart "Get Best Price" dikhata hai), import ke baad edit karke daalna hoga.</p>
               </div>
 
               {importError && (

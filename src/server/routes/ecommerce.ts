@@ -310,6 +310,69 @@ function extractProducts(html: string, pageUrl: string): ScrapedItem[] {
     }
   }
 
+  // 4) Supplier/marketplace-style links fallback (Indiamart, Daraz, portfolio
+  //    sites etc): /<supplier-slug>/<product-slug>.html — product name link se
+  //    milta hai, price aksar public nahi hota (Indiamart "Get Best Price").
+  if (items.length === 0) {
+    const NON_PRODUCT_SLUGS = new Set([
+      'about', 'about-us', 'contact', 'contact-us', 'testimonial', 'testimonials',
+      'videos', 'photos', 'gallery', 'enquiry', 'profile', 'reviews', 'review',
+      'policy', 'privacy-policy', 'terms', 'terms-and-conditions', 'shipping',
+      'faq', 'faqs', 'blog', 'careers', 'download', 'downloads', 'catalogue',
+      'catalogs', 'catalog', 'home', 'index', 'address', 'location', 'timing',
+      'hours', 'payment', 'payment-options', 'payments', 'legal', 'disclaimer',
+      'sitemap', 'registration', 'login', 'signup', 'sign-in', 'sign-up',
+      'track-order', 'wishlist', 'cart', 'checkout', 'news', 'events', 'video',
+      'our-products', 'terms-of-use', 'privacy', 'cookies', 'company-profile',
+      'about-company', 'our-company', 'why-us', 'why-choose-us', 'quality',
+      'infrastructure', 'clientele', 'applications', 'applications-area',
+    ]);
+    const pageHost = new URL(pageUrl).hostname;
+    const seenLinks = new Set<string>();
+    const seenNames = new Set<string>();
+    const slugRe = /\/(?:[^/]+\/)?([a-z0-9]+(?:-[a-z0-9]+)*)\.(?:html?|php|aspx?)$/i;
+    for (const a of Array.from(doc.querySelectorAll('a[href]'))) {
+      const rawHref = a.getAttribute('href') || '';
+      const href = rawHref.split('#')[0];
+      if (!slugRe.test(href)) continue;
+      const cls = (a.className || '') as string;
+      if (/nav/i.test(cls) && !/slider|card/i.test(cls)) continue; // nav dropdown triggers skip
+      let target: URL;
+      try {
+        target = new URL(href, pageUrl);
+      } catch {
+        continue;
+      }
+      if (target.hostname !== pageHost) continue; // sirf same-site links
+      const slug = (href.match(slugRe)?.[1] || '').toLowerCase();
+      if (NON_PRODUCT_SLUGS.has(slug)) continue;
+      if (seenLinks.has(href)) continue;
+      const img = a.querySelector('img');
+      const nameEl = a.querySelector('h2, h3, [itemprop="name"], [class*="title" i], [class*="name" i]');
+      const imgAlt = img?.getAttribute('alt')?.trim();
+      // product card → image chahiye, text-only link → name element chahiye
+      if (!img && !nameEl) continue;
+      const name = (nameEl?.textContent || a.getAttribute('title') || imgAlt || a.textContent || '')
+        .trim().replace(/\s+/g, ' ');
+      if (!name || name.length < 3) continue;
+      seenLinks.add(href);
+      if (seenNames.has(name)) continue; // slider-card + slider-name duplicate collapse
+      seenNames.add(name);
+      const priceEl = a.querySelector('[itemprop="price"], [class*="price" i]');
+      items.push({
+        name: name.slice(0, 255),
+        price: priceEl ? cleanPrice(priceEl.textContent || '') : 0,
+        image: normalizeImage(
+          img?.getAttribute('src') || img?.getAttribute('data-src') || img?.getAttribute('data-lazy-src'),
+          pageUrl
+        ),
+        description: '',
+        url: target.toString(),
+      });
+      if (items.length >= 30) break;
+    }
+  }
+
   return items.slice(0, 50);
 }
 
