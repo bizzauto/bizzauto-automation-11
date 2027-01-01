@@ -1479,14 +1479,14 @@ function WorkflowBuilderInner({ workflowId }: { workflowId?: string }) {
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center h-[calc(100vh-64px)] bg-gray-900">
+      <div className="flex items-center justify-center h-full bg-gray-900">
         <Loader2 size={32} className="text-blue-500 animate-spin" />
       </div>
     );
   }
 
   return (
-    <div className="flex flex-col h-[calc(100vh-64px)] bg-gray-900">
+    <div className="flex flex-col h-full bg-gray-900">
       {/* TOP BAR */}
       <div className="flex items-center justify-between gap-2 px-3 sm:px-4 py-2 bg-gray-800 border-b border-gray-700 flex-shrink-0">
         <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">

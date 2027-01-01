@@ -373,7 +373,7 @@ export default function FunnelEditorPage() {
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center h-[calc(100vh-64px)] bg-gray-900">
+      <div className="flex items-center justify-center h-full bg-gray-900">
         <Loader2 size={32} className="text-blue-500 animate-spin" />
       </div>
     );
@@ -381,7 +381,7 @@ export default function FunnelEditorPage() {
 
   if (!funnel) {
     return (
-      <div className="flex items-center justify-center h-[calc(100vh-64px)] bg-gray-900">
+      <div className="flex items-center justify-center h-full bg-gray-900">
         <div className="text-center">
           <Layout size={48} className="mx-auto text-gray-600 mb-4" />
           <p className="text-gray-400">Funnel not found</p>
@@ -394,7 +394,7 @@ export default function FunnelEditorPage() {
   }
 
   return (
-    <div className="flex flex-col h-[calc(100vh-64px)] bg-gray-900">
+    <div className="flex flex-col h-full bg-gray-900">
       {/* TOP BAR */}
       <div className="flex items-center justify-between gap-2 px-4 py-2 bg-gray-800 border-b border-gray-700 flex-shrink-0">
         <div className="flex items-center gap-3 min-w-0 flex-1">

@@ -903,7 +903,7 @@ export default function SurveyBuilder() {
   };
 
   return (
-    <div className="h-screen flex flex-col bg-slate-50">
+    <div className="h-full flex flex-col bg-slate-50">
       <div className="flex-1 overflow-hidden p-4 sm:p-5 md:p-6">
         {view === 'list' && renderListView()}
         {view === 'editor' && renderEditor()}

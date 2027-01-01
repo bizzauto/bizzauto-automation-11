@@ -142,7 +142,7 @@ export default function FunnelPreviewPage() {
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center h-screen bg-gray-950">
+      <div className="flex items-center justify-center h-full bg-gray-950">
         <div className="text-center">
           <Loader2 size={40} className="animate-spin text-blue-500 mx-auto mb-4" />
           <p className="text-gray-400 text-sm">Loading preview...</p>
@@ -153,7 +153,7 @@ export default function FunnelPreviewPage() {
 
   if (error) {
     return (
-      <div className="flex items-center justify-center h-screen bg-gray-950">
+      <div className="flex items-center justify-center h-full bg-gray-950">
         <div className="text-center max-w-md">
           <Layout size={48} className="mx-auto text-gray-600 mb-4" />
           <h2 className="text-lg font-semibold text-white mb-2">Preview Unavailable</h2>
@@ -178,7 +178,7 @@ export default function FunnelPreviewPage() {
   }
 
   return (
-    <div className="flex flex-col h-screen bg-gray-950">
+    <div className="flex flex-col h-full bg-gray-950">
       {/* TOP BAR — Clean, minimal preview chrome */}
       <div className="flex items-center justify-between px-4 py-2.5 bg-gray-900 border-b border-gray-800 flex-shrink-0">
         <div className="flex items-center gap-3 min-w-0">

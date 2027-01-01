@@ -77,7 +77,7 @@ const AIChatbotPage: React.FC = () => {
   const toggleSpeak = () => setIsSpeaking(!isSpeaking);
 
   return (
-    <div className="flex flex-col h-[calc(100vh-80px)] animate-fade-in-up">
+    <div className="flex flex-col h-full animate-fade-in-up">
       {/* Header */}
       <div className="flex items-center justify-between px-4 sm:px-5 md:px-6 py-4 border-b border-gray-200/50 dark:border-gray-700/50 bg-white/50 dark:bg-gray-800/50 backdrop-blur-sm">
         <div className="flex items-center gap-3">
