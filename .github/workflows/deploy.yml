@@ -44,6 +44,7 @@ jobs:
         run: |
           curl -s -X POST "${{ secrets.COOLIFY_DEPLOY_WEBHOOK }}" \
             -H "Content-Type: application/json" \
+            -H "Authorization: Bearer ${{ secrets.COOLIFY_API_TOKEN }}" \
             -d '{"force": true}' \
             --max-time 60
 
