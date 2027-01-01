@@ -767,6 +767,7 @@ const ChatView: React.FC<{
   const [showSchedulePopup, setShowSchedulePopup] = useState(false);
   const [scheduleDate, setScheduleDate] = useState('');
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const messagesRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
   const filteredContacts = contacts.filter(c => {
@@ -792,7 +793,19 @@ const ChatView: React.FC<{
   }, []);
 
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    // Auto-scroll to newest message ONLY when the user is already near the
+    // bottom. Unconditional scrollIntoView yanks the viewport to the bottom on
+    // every incoming message (fights the user's scroll), and on mobile the
+    // smooth animation interrupts touch momentum — together these make the
+    // chat feel "stuck". Scroll the messages container directly, instantly.
+    const el = messagesRef.current;
+    if (!el) return;
+    const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 150;
+    if (!nearBottom) return;
+    const prev = el.style.scrollBehavior;
+    el.style.scrollBehavior = 'auto';
+    el.scrollTop = el.scrollHeight;
+    el.style.scrollBehavior = prev;
   }, [messages]);
 
   const handleSend = async () => {
@@ -1156,7 +1169,7 @@ const ChatView: React.FC<{
             <div className="flex flex-1 min-h-0 overflow-hidden">
               {/* Messages Area */}
               <div className="flex-1 flex flex-col">
-                <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-2 smooth-scroll overscroll-contain" style={{
+                <div ref={messagesRef} className="flex-1 min-h-0 overflow-y-auto p-4 space-y-2 smooth-scroll overscroll-contain" style={{
                   backgroundImage: 'url("data:image/svg+xml,%3Csvg width=\'60\' height=\'60\' viewBox=\'0 0 60 60\' xmlns=\'http://www.w3.org/2000/svg\'%3E%3Cg fill=\'none\' fill-rule=\'evenodd\'%3E%3Cg fill=\'%23d5cec5\' fill-opacity=\'0.15\'%3E%3Cpath d=\'M36 34v-4h-2v4h-4v2h4v4h2v-4h4v-2h-4zm0-30V0h-2v4h-4v2h4v4h2V6h4V4h-4zM6 34v-4H4v4H0v2h4v4h2v-4h4v-2H6zM6 4V0H4v4H0v2h4v4h2V6h4V4H6z\'/%3E%3C/g%3E%3C/g%3E%3C/svg%3E")'
                 }}>
                   {/* Date separator */}
@@ -3450,7 +3463,7 @@ const WhatsAppModule: React.FC<{ onBack?: () => void }> = ({ onBack }) => {
   ];
 
   return (
-    <div className="flex flex-col w-full bg-gray-50 dark:bg-gray-900 h-full overflow-y-auto smooth-scroll md:min-h-0 md:overflow-hidden">
+    <div className="flex flex-col w-full bg-gray-50 dark:bg-gray-900 h-full pb-16 md:pb-0 overflow-y-auto smooth-scroll md:min-h-0 md:overflow-hidden">
       {/* Top Navigation Bar — grid (default, old-style): wraps into a visible
           3-column grid on mobile so every option is reachable. compact: single row */}
       {menuStyle === 'grid' ? (

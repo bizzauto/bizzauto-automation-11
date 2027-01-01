@@ -2,6 +2,10 @@ import { Router, Request, Response } from 'express';
 import { prisma } from '../db.js';
 import { authenticate, requireRole, AuthRequest } from '../middleware/auth.js';
 import crypto from 'crypto';
+import axios from 'axios';
+import { JSDOM } from 'jsdom';
+import { lookup as dnsLookup } from 'dns/promises';
+import { isIP } from 'net';
 
 const router = Router();
 router.use(authenticate);
@@ -122,6 +126,290 @@ router.post('/products', requireRole('OWNER', 'ADMIN'), async (req: AuthRequest,
     });
 
     res.status(201).json({ success: true, data: fullProduct });
+  } catch (error: any) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+// ==================== IMPORT PRODUCTS FROM A BUSINESS LINK ====================
+// Business apna WhatsApp link / Google Business Profile link / website link
+// deta hai → hum website link se products extract karte hain. WhatsApp aur GBP
+// links se product data public API se available nahi hai — unke liye clear
+// message wapas karte hain taaki user ko pata rahe kya possible hai.
+
+const PRIVATE_IP_PREFIXES = [
+  '127.', '10.', '192.168.', '169.254.', '0.',
+  '172.16.', '172.17.', '172.18.', '172.19.', '172.20.', '172.21.', '172.22.',
+  '172.23.', '172.24.', '172.25.', '172.26.', '172.27.', '172.28.', '172.29.',
+  '172.30.', '172.31.',
+];
+const BLOCKED_HOSTNAMES = [
+  'localhost', 'metadata.google.internal', 'metadata',
+  '169.254.169.254', 'instance-data', 'instance-data.ec2.internal',
+];
+
+function isPrivateIp(ip: string): boolean {
+  if (ip === '::1' || ip === '::') return true;
+  const v4 = ip.includes(':') ? (ip.split(':').pop() || ip) : ip;
+  if (v4.startsWith('fe80') || v4.startsWith('fc') || v4.startsWith('fd')) return true;
+  return PRIVATE_IP_PREFIXES.some((p) => v4.startsWith(p));
+}
+
+/** SSRF guard: sirf public http(s) URLs allow, private/local targets block. */
+async function assertPublicUrl(rawUrl: string): Promise<URL> {
+  let url: URL;
+  try {
+    url = new URL(rawUrl);
+  } catch {
+    throw new Error('Invalid URL — https:// se shuru hone wala sahi link paste karo.');
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+    throw new Error('Sirf http/https links support hote hain.');
+  }
+  const host = url.hostname.toLowerCase();
+  if (BLOCKED_HOSTNAMES.includes(host) || host.endsWith('.internal') || host.endsWith('.local')) {
+    throw new Error('Ye link block hai (private/local host).');
+  }
+  if (isIP(host) && isPrivateIp(host)) {
+    throw new Error('Private/local network link allow nahi hai.');
+  }
+  try {
+    const addresses = await dnsLookup(host, { all: true, family: 0 });
+    if (addresses.length > 0 && addresses.every((a) => isPrivateIp(a.address))) {
+      throw new Error('Private/local network link allow nahi hai.');
+    }
+  } catch (e: any) {
+    if (e?.message?.includes('Private/local')) throw e;
+    // DNS resolve temporary failure — fetch apni error dega, yahan block nahi karte.
+  }
+  return url;
+}
+
+type LinkKind = 'whatsapp' | 'gbp' | 'website';
+
+function detectLinkKind(url: URL): LinkKind {
+  const host = url.hostname.toLowerCase();
+  if (host === 'wa.me' || host.endsWith('.whatsapp.com') || host === 'whatsapp.com' || host.endsWith('.whatsapp.net')) {
+    return 'whatsapp';
+  }
+  const googleHosts = host === 'google.com' || host.endsWith('.google.com') || host === 'goo.gl' || host.endsWith('.goo.gl') || host.endsWith('.g.page') || host.endsWith('.google.co.in');
+  if (googleHosts && (url.pathname.startsWith('/maps') || url.pathname.startsWith('/search') || url.pathname.startsWith('/place') || url.pathname.startsWith('/business'))) {
+    return 'gbp';
+  }
+  return 'website';
+}
+
+interface ScrapedItem {
+  name: string;
+  price: number;
+  image: string | null;
+  description: string;
+  url: string;
+}
+
+function cleanPrice(raw: string): number {
+  const cleaned = (raw || '').replace(/[^\d.,]/g, '').replace(/,/g, '');
+  const num = parseFloat(cleaned);
+  return isFinite(num) ? num : 0;
+}
+
+function normalizeImage(src: string | null | undefined, pageUrl: string): string | null {
+  if (!src) return null;
+  try {
+    return new URL(src, pageUrl).toString();
+  } catch {
+    return src;
+  }
+}
+
+/** Website HTML se products extract: JSON-LD → OpenGraph → product-card links. */
+function extractProducts(html: string, pageUrl: string): ScrapedItem[] {
+  const dom = new JSDOM(html);
+  const doc = dom.window.document;
+  const items: ScrapedItem[] = [];
+  const seen = new Set<string>();
+
+  // 1) JSON-LD structured data (Shopify / WooCommerce / most storefronts)
+  const ldProducts: any[] = [];
+  for (const s of Array.from(doc.querySelectorAll('script[type="application/ld+json"]'))) {
+    try {
+      const data = JSON.parse(s.textContent || '');
+      const nodes = Array.isArray(data) ? data : (data['@graph'] || [data]);
+      for (const n of nodes) {
+        const isProduct = n?.['@type'] === 'Product' || (Array.isArray(n?.['@type']) && n['@type'].includes('Product'));
+        if (isProduct) ldProducts.push(n);
+        if (n?.['@type'] === 'ItemList' && Array.isArray(n.itemListElement)) {
+          for (const e of n.itemListElement) {
+            const it = e?.item || e;
+            const isItProduct = it?.['@type'] === 'Product' || (Array.isArray(it?.['@type']) && it['@type'].includes('Product'));
+            if (isItProduct) ldProducts.push(it);
+          }
+        }
+      }
+    } catch { /* malformed JSON-LD skip */ }
+  }
+  for (const p of ldProducts) {
+    const name = String(p.name || '').trim();
+    if (!name || seen.has(name)) continue;
+    seen.add(name);
+    let price = 0;
+    try {
+      const offers = Array.isArray(p.offers) ? p.offers[0] : p.offers;
+      price = typeof offers?.price === 'number' ? offers.price : cleanPrice(String(offers?.price || ''));
+    } catch { price = 0; }
+    const img = typeof p.image === 'string' ? p.image : (Array.isArray(p.image) ? p.image[0] : undefined);
+    items.push({
+      name: name.slice(0, 255),
+      price,
+      image: normalizeImage(img, pageUrl),
+      description: String(p.description || '').trim().slice(0, 500),
+      url: pageUrl,
+    });
+  }
+
+  // 2) OpenGraph single-product fallback
+  if (items.length === 0) {
+    const ogTitle = doc.querySelector('meta[property="og:title"]')?.getAttribute('content');
+    const ogPrice = doc.querySelector('meta[property="product:price:amount"]')?.getAttribute('content')
+      || doc.querySelector('meta[property="og:price:amount"]')?.getAttribute('content');
+    const ogImage = doc.querySelector('meta[property="og:image"]')?.getAttribute('content');
+    if (ogTitle && ogPrice) {
+      items.push({
+        name: ogTitle.trim().slice(0, 255),
+        price: cleanPrice(ogPrice),
+        image: normalizeImage(ogImage, pageUrl),
+        description: '',
+        url: pageUrl,
+      });
+    }
+  }
+
+  // 3) Product-card links fallback (collection/category pages)
+  if (items.length === 0) {
+    const seenLinks = new Set<string>();
+    for (const a of Array.from(doc.querySelectorAll('a[href]'))) {
+      const href = a.getAttribute('href') || '';
+      if (!/\/product[s]?\/|\/p\/|\/item\/|\/shop\/|\/catalog\//i.test(href)) continue;
+      const img = a.querySelector('img');
+      const nameEl = a.querySelector('h2, h3, [itemprop="name"], [class*="title" i], [class*="name" i]');
+      const priceEl = a.querySelector('[itemprop="price"], [class*="price" i]');
+      const name = (nameEl?.textContent || a.getAttribute('title') || '').trim();
+      if (!name || seenLinks.has(href)) continue;
+      seenLinks.add(href);
+      items.push({
+        name: name.slice(0, 255),
+        price: priceEl ? cleanPrice(priceEl.textContent || '') : 0,
+        image: normalizeImage(
+          img?.getAttribute('src') || img?.getAttribute('data-src') || img?.getAttribute('data-lazy-src'),
+          pageUrl
+        ),
+        description: '',
+        url: new URL(href, pageUrl).toString(),
+      });
+      if (items.length >= 30) break;
+    }
+  }
+
+  return items.slice(0, 50);
+}
+
+/** Business link (WhatsApp / GBP / website) se products scan karo. */
+router.post('/products/import-from-link', requireRole('OWNER', 'ADMIN'), async (req: AuthRequest, res: Response) => {
+  try {
+    const { url } = req.body;
+    if (!url || typeof url !== 'string') {
+      return res.status(400).json({ success: false, error: 'Link required — website/store URL paste karo.' });
+    }
+
+    const parsed = await assertPublicUrl(url);
+    const kind = detectLinkKind(parsed);
+
+    if (kind === 'whatsapp') {
+      return res.status(400).json({
+        success: false,
+        kind: 'whatsapp',
+        error: 'WhatsApp link se products extract nahi ho sakte — wa.me chat link mein product data hota nahi hai. Apni website ka link paste karo ya products manually add karo.',
+      });
+    }
+    if (kind === 'gbp') {
+      return res.status(400).json({
+        success: false,
+        kind: 'gbp',
+        error: 'Google Business Profile link se products import nahi ho sakte — GBP ka product data public API se available nahi hai. Website link paste karo ya manually add karo.',
+      });
+    }
+
+    const resp = await axios.get(parsed.toString(), {
+      timeout: 15000,
+      maxRedirects: 5,
+      responseType: 'text',
+      maxContentLength: 8 * 1024 * 1024,
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36',
+        Accept: 'text/html,application/xhtml+xml,application/ld+json,application/json;q=0.9,*/*;q=0.8',
+        'Accept-Language': 'en-IN,en;q=0.9,hi;q=0.8',
+      },
+      validateStatus: (s) => s >= 200 && s < 400,
+    });
+
+    const html = typeof resp.data === 'string' ? resp.data : JSON.stringify(resp.data);
+    const items = extractProducts(html, parsed.toString());
+
+    if (items.length === 0) {
+      return res.status(422).json({
+        success: false,
+        kind: 'website',
+        error: 'Is page se koi product extract nahi hua. Product list wala page (collection/category) ya kisi ek product ka page paste karo — agar website JavaScript-heavy hai to hume product data nahi dikhta, phir manually add karo.',
+      });
+    }
+
+    res.json({ success: true, kind: 'website', total: items.length, items });
+  } catch (error: any) {
+    const status = error?.response?.status;
+    if (status && status >= 400 && status < 500) {
+      return res.status(422).json({ success: false, kind: 'website', error: 'Website ne request reject ki (error ' + status + ') — link check karo.' });
+    }
+    res.status(500).json({ success: false, error: error?.message || 'Link se products fetch nahi ho paaye.' });
+  }
+});
+
+/** Scanned products ko bulk mein create karo (preview → confirm flow). */
+router.post('/products/import', requireRole('OWNER', 'ADMIN'), async (req: AuthRequest, res: Response) => {
+  try {
+    const { items } = req.body;
+    if (!Array.isArray(items) || items.length === 0) {
+      return res.status(400).json({ success: false, error: 'Import karne ke liye kam se kam ek product chahiye.' });
+    }
+    if (items.length > 100) {
+      return res.status(400).json({ success: false, error: 'Ek baar mein max 100 products import ho sakte hain.' });
+    }
+
+    const created = [];
+    for (const it of items.slice(0, 100)) {
+      const name = String(it?.name || '').trim();
+      if (!name) continue;
+      const price = isFinite(Number(it?.price)) ? Number(it.price) : 0;
+      const image = it?.image ? String(it.image) : null;
+      created.push(await prisma.product.create({
+        data: {
+          businessId: req.user.businessId,
+          name: name.slice(0, 255),
+          description: it?.description ? String(it.description).slice(0, 2000) : null,
+          price,
+          sku: `SKU-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          quantity: 0,
+          trackInventory: false,
+          images: image ? [image] : [],
+          mainImage: image,
+          category: 'Imported',
+          tags: ['imported'],
+          status: 'active',
+          isActive: true,
+        },
+      }));
+    }
+
+    res.status(201).json({ success: true, imported: created.length, data: created });
   } catch (error: any) {
     res.status(500).json({ success: false, error: error.message });
   }

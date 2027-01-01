@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import { Plus, Search, Package, ShoppingCart, TrendingUp, Eye, Edit, Trash2, Share2, X, MessageSquare, Upload, AlertTriangle, Tag, Percent, Trash, Minus, Plus as PlusIcon, Check, Clock, Truck, CreditCard, ExternalLink, Store, Copy, QrCode } from 'lucide-react';
+import { Plus, Search, Package, ShoppingCart, TrendingUp, Eye, Edit, Trash2, Share2, X, MessageSquare, Upload, AlertTriangle, Tag, Percent, Trash, Minus, Plus as PlusIcon, Check, Clock, Truck, CreditCard, ExternalLink, Store, Copy, QrCode, Link2, Globe, Smartphone, MapPin, Loader2 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import apiClient, { ecommerceAPI } from '../lib/api';
 import { useToast } from './Toast';
@@ -112,6 +112,12 @@ const ECommercePage: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [showProductModal, setShowProductModal] = useState(false);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
+  const [showImportModal, setShowImportModal] = useState(false);
+  const [importUrl, setImportUrl] = useState('');
+  const [importLoading, setImportLoading] = useState(false);
+  const [importItems, setImportItems] = useState<Array<{ name: string; price: number; image: string | null; description: string; url: string; selected: boolean }>>([]);
+  const [importError, setImportError] = useState('');
+  const [importImporting, setImportImporting] = useState(false);
   const [showCart, setShowCart] = useState(false);
   const [showCouponModal, setShowCouponModal] = useState(false);
   const [showAddCouponModal, setShowAddCouponModal] = useState(false);
@@ -297,6 +303,56 @@ const ECommercePage: React.FC = () => {
     setShowAddCouponModal(false);
   };
 
+  // ===== Import products from a business link (website / WhatsApp / GBP) =====
+  const handleScanLink = async () => {
+    if (!importUrl.trim()) {
+      setImportError('Pehle link paste karo.');
+      return;
+    }
+    setImportLoading(true);
+    setImportError('');
+    setImportItems([]);
+    try {
+      const r = await ecommerceAPI.importFromLink(importUrl.trim());
+      const items = (r.data?.data?.items || []).map((it: any) => ({
+        name: it.name,
+        price: it.price,
+        image: it.image,
+        description: it.description,
+        url: it.url,
+        selected: true,
+      }));
+      setImportItems(items);
+      if (items.length === 0) setImportError('Koi product nahi mila.');
+    } catch (err: any) {
+      setImportError(err.response?.data?.error || 'Scan fail hua — link check karo.');
+    } finally {
+      setImportLoading(false);
+    }
+  };
+
+  const handleImportSelected = async () => {
+    const selected = importItems.filter((it) => it.selected).map(({ selected: _s, ...rest }) => rest);
+    if (selected.length === 0) {
+      setImportError('Kam se kam ek product select karo.');
+      return;
+    }
+    setImportImporting(true);
+    setImportError('');
+    try {
+      const r = await ecommerceAPI.importProducts(selected);
+      showSuccess(`${r.data?.data?.imported ?? selected.length} products import ho gaye!`);
+      setShowImportModal(false);
+      setImportItems([]);
+      setImportUrl('');
+      await fetchData();
+    } catch (err: any) {
+      setImportError(err.response?.data?.error || 'Import fail hua.');
+    } finally {
+      setImportImporting(false);
+    }
+  };
+
   const handleDeleteCoupon = async (id: string) => {
     if (!confirm('Delete this coupon?')) return;
     try {
@@ -394,6 +450,14 @@ const ECommercePage: React.FC = () => {
           >
             <Plus size={18} />
             <span>Add Product</span>
+          </button>
+          <button
+            onClick={() => { setImportUrl(''); setImportItems([]); setImportError(''); setShowImportModal(true); }}
+            className="flex items-center gap-2 px-4 py-2 border-2 border-dashed border-blue-400 dark:border-blue-600 text-blue-600 dark:text-blue-400 rounded-xl hover:bg-blue-50 dark:hover:bg-blue-900/20 transition-all"
+            title="Business website link se products import karo"
+          >
+            <Link2 size={18} />
+            <span>Import from Link</span>
           </button>
         </div>
       </div>
@@ -644,6 +708,121 @@ const ECommercePage: React.FC = () => {
           onClose={() => { setShowProductModal(false); setEditingProduct(null); }}
           onAdd={handleAddProduct}
         />
+      )}
+
+      {/* Import from Link Modal — business website/WhatsApp/GBP link se products */}
+      {showImportModal && (
+        <div className="fixed inset-0 bg-black/50 flex items-end sm:items-center justify-center z-50 p-0 sm:p-4">
+          <div className="bg-white dark:bg-gray-800 rounded-xl shadow-2xl w-full max-w-2xl max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between p-4 border-b border-gray-200 dark:border-gray-700">
+              <h2 className="text-xl font-bold text-gray-900 dark:text-white flex items-center gap-2"><Link2 size={20} className="text-blue-500" /> Import from Link</h2>
+              <button onClick={() => setShowImportModal(false)} className="p-2 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg" aria-label="Close"><X size={20} className="text-gray-500" /></button>
+            </div>
+            <div className="p-4 space-y-4">
+              {/* Kya kaam karta hai / kya nahi */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+                <div className="flex items-start gap-2 p-3 rounded-xl bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-200 dark:border-emerald-800">
+                  <Globe size={16} className="text-emerald-600 dark:text-emerald-400 flex-shrink-0 mt-0.5" />
+                  <div>
+                    <p className="font-semibold text-emerald-700 dark:text-emerald-300">Website link ✅</p>
+                    <p className="text-emerald-600 dark:text-emerald-400 mt-0.5">Store/collection page ka link paste karo — products auto extract honge.</p>
+                  </div>
+                </div>
+                <div className="flex items-start gap-2 p-3 rounded-xl bg-gray-50 dark:bg-gray-700/40 border border-gray-200 dark:border-gray-600">
+                  <Smartphone size={16} className="text-gray-500 flex-shrink-0 mt-0.5" />
+                  <div>
+                    <p className="font-semibold text-gray-700 dark:text-gray-300">WhatsApp link ❌</p>
+                    <p className="text-gray-500 dark:text-gray-400 mt-0.5">wa.me link mein product data nahi hota — isse import possible nahi.</p>
+                  </div>
+                </div>
+                <div className="flex items-start gap-2 p-3 rounded-xl bg-gray-50 dark:bg-gray-700/40 border border-gray-200 dark:border-gray-600">
+                  <MapPin size={16} className="text-gray-500 flex-shrink-0 mt-0.5" />
+                  <div>
+                    <p className="font-semibold text-gray-700 dark:text-gray-300">GBP link ❌</p>
+                    <p className="text-gray-500 dark:text-gray-400 mt-0.5">Google Business Profile ka product data public API se nahi milta.</p>
+                  </div>
+                </div>
+              </div>
+
+              {/* URL input */}
+              <div>
+                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Business Website Link</label>
+                <div className="flex gap-2">
+                  <input
+                    type="url"
+                    value={importUrl}
+                    onChange={(e) => setImportUrl(e.target.value)}
+                    onKeyDown={(e) => e.key === 'Enter' && handleScanLink()}
+                    placeholder="https://businessstore.com/collections/all"
+                    className="flex-1 px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                  />
+                  <button
+                    onClick={handleScanLink}
+                    disabled={importLoading}
+                    className="flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors disabled:opacity-60"
+                  >
+                    {importLoading ? <Loader2 size={16} className="animate-spin" /> : <Search size={16} />}
+                    <span>{importLoading ? 'Scanning...' : 'Scan'}</span>
+                  </button>
+                </div>
+                <p className="text-[11px] text-gray-400 mt-1">Product list page (category/collection) sabse accha kaam karta hai. Single product page bhi chalta hai.</p>
+              </div>
+
+              {importError && (
+                <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 text-sm text-amber-800 dark:text-amber-200">
+                  {importError}
+                </div>
+              )}
+
+              {/* Preview + select */}
+              {importItems.length > 0 && (
+                <div>
+                  <div className="flex items-center justify-between mb-2">
+                    <p className="text-sm font-medium text-gray-700 dark:text-gray-300">{importItems.length} products mile — jinke add karne hain select karo:</p>
+                    <button
+                      onClick={() => {
+                        const all = importItems.every((it) => it.selected);
+                        setImportItems(importItems.map((it) => ({ ...it, selected: !all })));
+                      }}
+                      className="text-xs text-blue-600 dark:text-blue-400 font-medium"
+                    >
+                      {importItems.every((it) => it.selected) ? 'Select None' : 'Select All'}
+                    </button>
+                  </div>
+                  <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
+                    {importItems.map((it, i) => (
+                      <label key={i} className={`flex items-center gap-3 p-2.5 rounded-xl border cursor-pointer transition-colors ${it.selected ? 'border-blue-400 bg-blue-50 dark:bg-blue-900/20' : 'border-gray-200 dark:border-gray-600'}`}>
+                        <input
+                          type="checkbox"
+                          checked={it.selected}
+                          onChange={() => setImportItems(importItems.map((x, j) => j === i ? { ...x, selected: !x.selected } : x))}
+                          className="rounded border-gray-300 text-blue-600 focus:ring-blue-500 flex-shrink-0"
+                        />
+                        {it.image ? (
+                          <img src={it.image} alt={it.name} className="w-12 h-12 rounded-lg object-cover bg-gray-100 flex-shrink-0" onError={(e) => { (e.currentTarget as HTMLImageElement).style.display = 'none'; }} />
+                        ) : (
+                          <div className="w-12 h-12 rounded-lg bg-gray-100 dark:bg-gray-700 flex items-center justify-center flex-shrink-0"><Package size={18} className="text-gray-400" /></div>
+                        )}
+                        <div className="flex-1 min-w-0">
+                          <p className="text-sm font-medium text-gray-900 dark:text-white truncate">{it.name}</p>
+                          <p className="text-sm text-gray-600 dark:text-gray-400">₹{it.price > 0 ? it.price.toLocaleString('en-IN') : '— (price add karo)'}</p>
+                        </div>
+                      </label>
+                    ))}
+                  </div>
+                  <button
+                    onClick={handleImportSelected}
+                    disabled={importImporting}
+                    className="mt-4 w-full flex items-center justify-center gap-2 px-4 py-2.5 bg-gradient-to-r from-blue-600 to-orange-500 text-white rounded-xl hover:shadow-lg disabled:opacity-60 transition-all font-semibold"
+                  >
+                    {importImporting ? <Loader2 size={16} className="animate-spin" /> : <Check size={16} />}
+                    {importImporting ? 'Importing...' : `Add Selected (${importItems.filter((it) => it.selected).length})`}
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Cart Modal */}

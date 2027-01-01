@@ -692,7 +692,12 @@ export default function AuthLayout({ children }: AuthLayoutProps) {
             overscrollBehavior: 'contain',
           }}
         >
-          <div className="pb-16 md:pb-0">
+          {/* WhatsApp is a full-screen app module: give it a real bounded
+              height on mobile so its internal panes scroll (and the chat
+              input stays pinned) instead of relying on fragile nested
+              `h-full` against an auto-height wrapper — that chain traps
+              touch gestures on iOS and makes scrolling feel stuck. */}
+          <div className={location.pathname === '/whatsapp' ? 'h-full flex flex-col min-h-0' : 'pb-16 md:pb-0'}>
             {children}
           </div>
         </div>
