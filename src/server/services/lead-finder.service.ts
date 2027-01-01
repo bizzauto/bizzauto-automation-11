@@ -26,35 +26,30 @@ interface DigitalPresence {
   gaps: string[];
 }
 
-async function callOpenRouterFree(prompt: string, systemPrompt?: string): Promise<string> {
-  const apiKey = process.env.OPENROUTER_API_KEY;
-  if (!apiKey) throw new Error('OPENROUTER_API_KEY not configured');
-
-  const messages: any[] = [];
-  if (systemPrompt) messages.push({ role: 'system', content: systemPrompt });
-  messages.push({ role: 'user', content: prompt });
-
-  const response = await axios.post(
-    'https://openrouter.ai/api/v1/chat/completions',
-    {
-      model: 'meta-llama/llama-3.1-8b-instruct:free',
-      messages,
-      temperature: 0.3,
-      max_tokens: 4000,
-    },
-    {
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        'Content-Type': 'application/json',
-        'HTTP-Referer': 'https://bizzauto.com',
-      },
-    }
-  );
-
-  return response.data?.choices?.[0]?.message?.content || '';
-}
-
 export class LeadFinderService {
+  /**
+   * Resolve Google Places API key — per-business integration first, then env.
+   * No fake data is ever generated; if no key is configured we throw a clear error.
+   */
+  private static async getPlacesApiKey(businessId: string): Promise<string> {
+    try {
+      const integration = await prisma.integration.findFirst({
+        where: { businessId, type: { in: ['google_places', 'google_maps'] }, isActive: true },
+      });
+      if (integration) {
+        const cfg = integration.config as any;
+        if (cfg?.apiKey) return cfg.apiKey;
+      }
+    } catch {
+      // fall through to env
+    }
+    return process.env.GOOGLE_PLACES_API_KEY || process.env.GOOGLE_MAPS_API_KEY || '';
+  }
+
+  /**
+   * Search REAL businesses via Google Places API (Text Search, new v1).
+   * No hallucinated/fake leads — returns a clear error if no API key is configured.
+   */
   static async searchBusinesses(params: {
     category: string;
     city: string;
@@ -63,64 +58,53 @@ export class LeadFinderService {
   }): Promise<{ results: GooglePlaceResult[]; searchId: string }> {
     const { category, city, radius = 10, businessId } = params;
 
-    // Use AI to find real businesses
-    const systemPrompt = `You are a business research assistant. You must return ONLY valid JSON, no markdown, no code fences, no explanation.
-Return a JSON array of 10-15 real businesses that exist in the given city and category.
-Each object must have exactly these fields:
-{
-  "name": "Business Name",
-  "phone": "9876543210",
-  "address": "Full address with city",
-  "rating": 4.2,
-  "totalReviews": 150,
-  "website": "https://example.com" or null,
-  "businessStatus": "OPERATIONAL",
-  "types": ["type1", "type2"]
-}
-IMPORTANT: Generate REALISTIC business names, Indian phone numbers (10 digits), and real addresses. Return ONLY the JSON array.`;
-
-    const prompt = `Find 10-15 real ${category} businesses in ${city}, India. Return JSON array only.`;
-
-    const aiResponse = await callOpenRouterFree(prompt, systemPrompt);
-
-    // Extract JSON from response (handle markdown fences)
-    let jsonStr = aiResponse.trim();
-    const fenceMatch = jsonStr.match(/```(?:json)?\s*([\s\S]*?)```/);
-    if (fenceMatch) jsonStr = fenceMatch[1].trim();
-    // Also try finding array directly
-    const arrayStart = jsonStr.indexOf('[');
-    const arrayEnd = jsonStr.lastIndexOf(']');
-    if (arrayStart !== -1 && arrayEnd !== -1) {
-      jsonStr = jsonStr.substring(arrayStart, arrayEnd + 1);
+    const apiKey = await this.getPlacesApiKey(businessId);
+    if (!apiKey) {
+      throw new Error(
+        'Google Places API key not configured. Add it in Settings -> Integrations (Google Places) or set GOOGLE_PLACES_API_KEY in .env. No fake leads are generated.'
+      );
     }
 
-    let businesses: any[];
-    try {
-      businesses = JSON.parse(jsonStr);
-    } catch {
-      throw new Error('AI returned invalid data. Please try again.');
-    }
+    const response = await axios.post(
+      'https://places.googleapis.com/v1/places:searchText',
+      {
+        textQuery: `${category} in ${city}, India`,
+        languageCode: 'en',
+        maxResultCount: 20,
+      },
+      {
+        headers: {
+          'X-Goog-Api-Key': apiKey,
+          'X-Goog-FieldMask':
+            'places.id,places.displayName,places.formattedAddress,places.nationalPhoneNumber,places.websiteUri,places.rating,places.userRatingCount,places.businessStatus,places.types,places.location',
+          'Content-Type': 'application/json',
+        },
+        timeout: 15000,
+      }
+    );
 
-    if (!Array.isArray(businesses) || businesses.length === 0) {
+    const places = response.data?.places || [];
+    if (!Array.isArray(places) || places.length === 0) {
       throw new Error('No businesses found. Try a different category or city.');
     }
 
-    // Map to our format with unique IDs
-    const results: GooglePlaceResult[] = businesses.map((b: any, i: number) => ({
-      placeId: `ai_${Date.now()}_${i}`,
-      name: b.name || 'Unknown Business',
-      phone: String(b.phone || '').replace(/\D/g, '').slice(-10),
-      address: b.address || `${city}, India`,
-      rating: Number(b.rating) || 4.0,
-      totalReviews: Number(b.totalReviews) || 10,
-      website: b.website || null,
-      socialMedia: extractSocialMedia(b.website || ''),
-      businessStatus: b.businessStatus || 'OPERATIONAL',
-      types: Array.isArray(b.types) ? b.types : [category],
-      location: { lat: 0, lng: 0 },
+    const results: GooglePlaceResult[] = places.map((p: any) => ({
+      placeId: p.id || `place_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+      name: p.displayName?.text || 'Unknown Business',
+      phone: String(p.nationalPhoneNumber || '').replace(/\D/g, '').slice(-10),
+      address: p.formattedAddress || `${city}, India`,
+      rating: Number(p.rating) || 0,
+      totalReviews: Number(p.userRatingCount) || 0,
+      website: p.websiteUri || null,
+      socialMedia: { facebook: undefined, instagram: undefined, twitter: undefined, linkedin: undefined },
+      businessStatus: p.businessStatus || 'OPERATIONAL',
+      types: Array.isArray(p.types) ? p.types : [category],
+      location: {
+        lat: Number(p.location?.latitude) || 0,
+        lng: Number(p.location?.longitude) || 0,
+      },
     }));
 
-    // Save search to DB
     const search = await prisma.leadFinderSearch.create({
       data: {
         businessId,
@@ -135,77 +119,157 @@ IMPORTANT: Generate REALISTIC business names, Indian phone numbers (10 digits), 
     return { results, searchId: search.id };
   }
 
-  static async analyzeDigitalPresence(places: GooglePlaceResult[]): Promise<(GooglePlaceResult & { digitalPresence: DigitalPresence })[]> {
-    // Use AI to analyze digital presence in batch
-    const namesList = places.map((p, i) => `${i + 1}. ${p.name} - website: ${p.website || 'none'} - phone: ${p.phone}`).join('\n');
-
-    const systemPrompt = `You are a digital marketing analyst. Analyze each business's digital presence.
-Return ONLY a valid JSON array, no markdown, no explanation.
-For each business, return:
-{
-  "index": 0,
-  "hasWebsite": true/false,
-  "hasFacebook": true/false,
-  "hasInstagram": true/false,
-  "hasTwitter": true/false,
-  "hasLinkedIn": true/false,
-  "score": 0-100 (higher = worse digital presence = better lead),
-  "gaps": ["gap1", "gap2"]
-}
-Score rules: +30 no website, +15 no Facebook, +15 no Instagram, +10 no Twitter, +10 no LinkedIn.`;
-
-    let analyzedData: any[] = [];
+  /**
+   * SSRF guard — block private/loopback/link-local + metadata endpoints.
+   */
+  private static isSafeUrl(raw: string): boolean {
     try {
-      const aiResponse = await callOpenRouterFree(
-        `Analyze digital presence of these businesses:\n${namesList}`,
-        systemPrompt
-      );
-
-      let jsonStr = aiResponse.trim();
-      const fenceMatch = jsonStr.match(/```(?:json)?\s*([\s\S]*?)```/);
-      if (fenceMatch) jsonStr = fenceMatch[1].trim();
-      const arrayStart = jsonStr.indexOf('[');
-      const arrayEnd = jsonStr.lastIndexOf(']');
-      if (arrayStart !== -1 && arrayEnd !== -1) {
-        jsonStr = jsonStr.substring(arrayStart, arrayEnd + 1);
-      }
-
-      analyzedData = JSON.parse(jsonStr);
+      const u = new URL(raw);
+      if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
+      const host = u.hostname.toLowerCase();
+      if (host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '0.0.0.0') return false;
+      if (host.endsWith('.local') || host.endsWith('.internal')) return false;
+      if (
+        /^10\./.test(host) ||
+        /^192\.168\./.test(host) ||
+        /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
+        /^169\.254\./.test(host) ||
+        host === 'metadata.google.internal' ||
+        host === '169.254.169.254'
+      )
+        return false;
+      return true;
     } catch {
-      // Fallback: use basic rules
-      analyzedData = places.map((p, i) => ({
-        index: i,
-        hasWebsite: !!p.website,
-        hasFacebook: !!p.socialMedia.facebook,
-        hasInstagram: !!p.socialMedia.instagram,
-        hasTwitter: !!p.socialMedia.twitter,
-        hasLinkedIn: !!p.socialMedia.linkedin,
-        score: calculateBasicScore(p),
-        gaps: calculateBasicGaps(p),
-      }));
+      return false;
     }
+  }
 
-    return places.map((place, i) => {
-      const analysis = analyzedData.find((a: any) => a.index === i) || analyzedData[i] || {};
+  /**
+   * Fetch a website with timeout + SSRF guard. Returns HTML or ''.
+   */
+  private static async safeFetchWebsite(url: string): Promise<string> {
+    if (!url || !this.isSafeUrl(url)) return '';
+    try {
+      const resp = await axios.get(url, {
+        timeout: 7000,
+        maxRedirects: 3,
+        responseType: 'text',
+        maxContentLength: 2_000_000,
+        headers: { 'User-Agent': 'BizzAuto-LeadFinder/1.0 (+https://bizzauto.com)' },
+        validateStatus: (s) => s >= 200 && s < 400,
+      });
+      return typeof resp.data === 'string' ? resp.data : '';
+    } catch {
+      return '';
+    }
+  }
 
-      const presence: DigitalPresence = {
-        hasWebsite: analysis.hasWebsite ?? !!place.website,
-        hasFacebook: analysis.hasFacebook ?? !!place.socialMedia.facebook,
-        hasInstagram: analysis.hasInstagram ?? !!place.socialMedia.instagram,
-        hasTwitter: analysis.hasTwitter ?? !!place.socialMedia.twitter,
-        hasLinkedIn: analysis.hasLinkedIn ?? !!place.socialMedia.linkedin,
-        hasGoogleBusiness: true,
-        score: analysis.score ?? calculateBasicScore(place),
-        gaps: analysis.gaps ?? calculateBasicGaps(place),
-      };
+  /**
+   * Deterministic social-media link extraction from a website's HTML.
+   * Free (no AI), no API key, and more accurate than AI guessing.
+   */
+  private static extractSocialFromHtml(html: string): { facebook?: string; instagram?: string; twitter?: string; linkedin?: string } {
+    const out: { facebook?: string; instagram?: string; twitter?: string; linkedin?: string } = {};
+    if (!html) return out;
+    const hrefs = [...html.matchAll(/href\s*=\s*["']([^"']+)["']/gi)].map((m) => m[1]);
+    for (const h of hrefs) {
+      let u: URL;
+      try {
+        u = new URL(h, 'https://example.com');
+      } catch {
+        continue;
+      }
+      const host = u.hostname.toLowerCase();
+      const full = h.toLowerCase();
+      // skip share/intent/sharer endpoints (false positives)
+      if (/sharer|\/share\b|intent\/tweet|\/intent\/|facebook\.com\/sharer/.test(full)) continue;
 
-      return { ...place, digitalPresence: presence };
-    });
+      if (!out.facebook && (host === 'facebook.com' || host === 'www.facebook.com' || host.endsWith('.facebook.com'))) {
+        out.facebook = h;
+      }
+      if (!out.instagram && (host === 'instagram.com' || host === 'www.instagram.com')) {
+        out.instagram = h;
+      }
+      if (!out.twitter && (host === 'twitter.com' || host === 'www.twitter.com' || host === 'x.com' || host === 'www.x.com')) {
+        out.twitter = h;
+      }
+      if (!out.linkedin && (host === 'linkedin.com' || host === 'www.linkedin.com')) {
+        out.linkedin = h;
+      }
+    }
+    return out;
+  }
+
+  static async analyzeDigitalPresence(
+    places: GooglePlaceResult[]
+  ): Promise<(GooglePlaceResult & { digitalPresence: DigitalPresence })[]> {
+    // Concurrency limit of 5 to avoid fetch storms.
+    const CONCURRENCY = 5;
+    const results: (GooglePlaceResult & { digitalPresence: DigitalPresence })[] = [];
+    const queue = [...places];
+
+    const worker = async () => {
+      while (queue.length) {
+        const place = queue.shift();
+        if (!place) break;
+        const social = { ...(place.socialMedia || {}) };
+        let html = '';
+        if (place.website) {
+          html = await this.safeFetchWebsite(place.website);
+          const extracted = this.extractSocialFromHtml(html);
+          if (extracted.facebook) social.facebook = social.facebook || extracted.facebook;
+          if (extracted.instagram) social.instagram = social.instagram || extracted.instagram;
+          if (extracted.twitter) social.twitter = social.twitter || extracted.twitter;
+          if (extracted.linkedin) social.linkedin = social.linkedin || extracted.linkedin;
+        }
+
+        const hasWebsite = !!place.website;
+        const hasFacebook = !!social.facebook;
+        const hasInstagram = !!social.instagram;
+        const hasTwitter = !!social.twitter;
+        const hasLinkedIn = !!social.linkedin;
+        const hasGoogleBusiness = true; // came from Google Places
+
+        const gaps: string[] = [];
+        if (!hasWebsite) gaps.push('No website');
+        if (!hasFacebook) gaps.push('No Facebook');
+        if (!hasInstagram) gaps.push('No Instagram');
+        if (!hasTwitter) gaps.push('No Twitter');
+        if (!hasLinkedIn) gaps.push('No LinkedIn');
+
+        const score = Math.round(
+          (hasWebsite ? 25 : 0) +
+            (hasFacebook ? 15 : 0) +
+            (hasInstagram ? 15 : 0) +
+            (hasTwitter ? 10 : 0) +
+            (hasLinkedIn ? 15 : 0) +
+            (hasGoogleBusiness ? 20 : 0)
+        );
+
+        results.push({
+          ...place,
+          socialMedia: social,
+          digitalPresence: {
+            hasWebsite,
+            hasFacebook,
+            hasInstagram,
+            hasTwitter,
+            hasLinkedIn,
+            hasGoogleBusiness,
+            score,
+            gaps,
+          },
+        });
+      }
+    };
+
+    await Promise.all(Array.from({ length: Math.min(CONCURRENCY, places.length || 1) }, () => worker()));
+    return results;
   }
 
   static async importLeads(params: {
     businessId: string;
-    places: (GooglePlaceResult & { digitalPresence: DigitalPresence })[];
+    places: any[];
     searchId: string;
   }): Promise<{ imported: number; skipped: number; contacts: any[] }> {
     const { businessId, places, searchId } = params;
@@ -214,65 +278,81 @@ Score rules: +30 no website, +15 no Facebook, +15 no Instagram, +10 no Twitter, 
     const contacts: any[] = [];
 
     for (const place of places) {
-      if (!place.phone || place.phone.length < 6) { skipped++; continue; }
+      const phone = String(place.phone || '').replace(/\D/g, '').slice(-10);
+      // Skip if no phone AND no website — not actionable
+      if (!phone && !place.website) {
+        skipped++;
+        continue;
+      }
 
-      // Check for duplicate by phone
-      const existing = await prisma.contact.findFirst({
-        where: { businessId, phone: place.phone },
-      });
-
-      if (existing) { skipped++; continue; }
+      const existing = phone
+        ? await prisma.contact.findFirst({ where: { businessId, phone } })
+        : null;
+      if (existing) {
+        skipped++;
+        continue;
+      }
 
       const contact = await prisma.contact.create({
         data: {
           businessId,
-          name: place.name,
-          phone: place.phone,
-          company: place.name,
-          city: place.address.split(',')[0] || '',
+          name: place.name || 'Unknown Business',
+          phone: phone || null,
+          email: null,
+          company: place.name || null,
+          city: place.address || null,
           source: 'lead_finder',
-          leadFinderScore: place.digitalPresence.score,
-          leadFinderSource: 'ai_search',
-          leadFinderData: place as any,
-          tags: ['Lead Finder', 'AI Search', ...place.digitalPresence.gaps.slice(0, 3)],
+          sourceId: place.placeId,
+          tags: ['Lead Finder', 'Google Places'],
           metadata: {
-            placeId: place.placeId,
             rating: place.rating,
             reviews: place.totalReviews,
             website: place.website,
             address: place.address,
             searchId,
             importedAt: new Date().toISOString(),
+            socialMedia: place.socialMedia || {},
           },
         },
       });
 
-      // Create lead score
-      await prisma.leadScore.create({
-        data: {
-          businessId,
-          contactId: contact.id,
-          score: place.digitalPresence.score,
-          category: place.digitalPresence.score >= 80 ? 'hot' : place.digitalPresence.score >= 50 ? 'warm' : 'cold',
-          factors: place.digitalPresence.gaps.map((g) => ({ factor: g, points: 10 })),
-          engagementScore: 0,
-          recencyScore: 100,
-          intentScore: place.digitalPresence.score,
-          fitScore: 50,
-          aiModel: 'lead_finder_v2_free',
-          aiConfidence: 0.7,
-        },
-      });
+      try {
+        await prisma.leadScore.create({
+          data: {
+            businessId,
+            contactId: contact.id,
+            score: place.digitalPresence?.score ?? 50,
+            category:
+              (place.digitalPresence?.score ?? 50) >= 80
+                ? 'hot'
+                : (place.digitalPresence?.score ?? 50) >= 50
+                ? 'warm'
+                : 'cold',
+            factors: (place.digitalPresence?.gaps || []).map((g: string) => ({ factor: g, points: 10 })),
+            engagementScore: 0,
+            recencyScore: 100,
+            intentScore: place.digitalPresence?.score ?? 50,
+            fitScore: 50,
+            aiModel: 'lead_finder_google_places',
+            aiConfidence: 0.9,
+          },
+        });
+      } catch {
+        // leadScore optional — don't fail import
+      }
 
       imported++;
       contacts.push(contact);
     }
 
-    // Update search import count
-    await prisma.leadFinderSearch.update({
-      where: { id: searchId },
-      data: { importedCount: imported },
-    });
+    try {
+      await prisma.leadFinderSearch.update({
+        where: { id: searchId },
+        data: { importedCount: imported },
+      });
+    } catch {
+      // ignore
+    }
 
     return { imported, skipped, contacts };
   }
@@ -284,37 +364,4 @@ Score rules: +30 no website, +15 no Facebook, +15 no Instagram, +10 no Twitter, 
       take: limit,
     });
   }
-}
-
-function extractSocialMedia(websiteUrl: string): { facebook?: string; instagram?: string; twitter?: string; linkedin?: string } {
-  const social: { facebook?: string; instagram?: string; twitter?: string; linkedin?: string } = {};
-  if (websiteUrl.includes('facebook.com')) social.facebook = websiteUrl;
-  if (websiteUrl.includes('instagram.com')) social.instagram = websiteUrl;
-  if (websiteUrl.includes('twitter.com')) social.twitter = websiteUrl;
-  if (websiteUrl.includes('linkedin.com')) social.linkedin = websiteUrl;
-  return social;
-}
-
-function calculateBasicScore(place: GooglePlaceResult): number {
-  let score = 0;
-  if (!place.website) score += 30;
-  if (!place.socialMedia.facebook) score += 15;
-  if (!place.socialMedia.instagram) score += 15;
-  if (!place.socialMedia.twitter) score += 10;
-  if (!place.socialMedia.linkedin) score += 10;
-  if (place.totalReviews < 10) score += 10;
-  if (place.rating < 4.0) score += 10;
-  return Math.min(score, 100);
-}
-
-function calculateBasicGaps(place: GooglePlaceResult): string[] {
-  const gaps: string[] = [];
-  if (!place.website) gaps.push('No website');
-  if (!place.socialMedia.facebook) gaps.push('No Facebook');
-  if (!place.socialMedia.instagram) gaps.push('No Instagram');
-  if (!place.socialMedia.twitter) gaps.push('No Twitter');
-  if (!place.socialMedia.linkedin) gaps.push('No LinkedIn');
-  if (place.totalReviews < 10) gaps.push('Few reviews');
-  if (place.rating < 4.0) gaps.push('Low rating');
-  return gaps;
 }

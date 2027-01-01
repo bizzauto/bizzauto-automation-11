@@ -225,6 +225,15 @@ router.get('/providers/list', (req: AuthRequest, res) => {
       ],
     },
     {
+      id: 'google_places',
+      name: 'Google Places API',
+      description: 'Real business data for AI Lead Finder (name, phone, address, rating, website). $200/month free credit on Google Maps Platform.',
+      authType: 'bearer',
+      configFields: [
+        { key: 'apiKey', label: 'Google Maps API Key', type: 'password', required: true, description: 'Google Cloud Console -> Enable Places API -> Create API key' },
+      ],
+    },
+    {
       id: 'custom',
       name: 'Custom REST API',
       description: 'Connect to any REST API with Bearer/Basic/Custom auth',
