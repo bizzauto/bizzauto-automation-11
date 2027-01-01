@@ -1,5 +1,5 @@
-﻿import React, { useState } from 'react';
-import { useNavigate, Link } from 'react-router-dom';
+﻿import React, { useState, useEffect } from 'react';
+import { useNavigate, Link, useSearchParams } from 'react-router-dom';
 import { Mail, Lock, Eye, EyeOff, ArrowRight, Shield, Zap, AlertCircle, TrendingUp, Users, MessageSquare, BarChart3, CheckCircle, Star, Brain, ShoppingCart, Phone, Sparkles, Wand2, Bot, Megaphone, FileText } from 'lucide-react';
 import { useAuthStore } from '../lib/authStore';
 import { getWLBrandShort, getWLBrand } from '../lib/wl-brand';
@@ -15,7 +15,16 @@ const LoginPage: React.FC = () => {
   const [error, setError] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const { login } = useAuthStore();
+
+  // Surface OAuth callback errors instead of failing silently after Google redirects back
+  useEffect(() => {
+    const oauthError = searchParams.get('error');
+    if (oauthError) {
+      setError(`Google sign-in failed: ${oauthError.replace(/_/g, ' ')}. Please try again.`);
+    }
+  }, [searchParams]);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -342,6 +351,14 @@ const LoginPage: React.FC = () => {
                   label="Sign in with Google"
                   onError={(msg) => setError(msg)}
                 />
+                {/* Full-page OAuth redirect fallback when the GIS popup is blocked
+                    (popup blockers, restricted WebViews, third-party cookie policies) */}
+                <a
+                  href={`/api/auth/google/url?redirect=${encodeURIComponent(window.location.origin)}`}
+                  className="text-xs text-blue-600 dark:text-blue-400 hover:underline font-medium"
+                >
+                  Continue with Google (redirect)
+                </a>
                 <AppleLogin
                   onError={(err) => setError(err)}
                 />

@@ -245,17 +245,16 @@ router.get('/google/callback', async (req: Request, res: Response) => {
     });
 
     if (user) {
-      if (!user.googleId) {
+      // Google has already verified the email — mirror POST /api/auth/google so
+      // existing MEMBER accounts keep a valid session after OAuth redirect.
+      if (!user.googleId || !user.emailVerified || (!user.image && picture)) {
         user = await prisma.user.update({
           where: { id: user.id },
-          data: { googleId, image: picture || user.image },
-          include: { business: true },
-        });
-      }
-      if (!user.image && picture) {
-        user = await prisma.user.update({
-          where: { id: user.id },
-          data: { image: picture },
+          data: {
+            ...(!user.googleId ? { googleId } : {}),
+            ...(!user.emailVerified ? { emailVerified: new Date() } : {}),
+            ...(!user.image && picture ? { image: picture } : {}),
+          },
           include: { business: true },
         });
       }
