@@ -29,6 +29,8 @@ jobs:
         run: npx prisma generate
 
       - name: TypeScript type check
+        env:
+          NODE_OPTIONS: '--max-old-space-size=4096'
         run: npx tsc --noEmit --project tsconfig.server.json 2>&1 || npx tsc --noEmit --project tsconfig.server.json 2>&1 || echo "⚠️ TypeScript warnings (non-blocking)"
 
       - name: Frontend build check

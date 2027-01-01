@@ -27,6 +27,8 @@ jobs:
         working-directory: .
 
       - name: TypeScript compilation
+        env:
+          NODE_OPTIONS: '--max-old-space-size=4096'
         run: npx tsc --noEmit
         working-directory: .
 
