@@ -643,13 +643,13 @@ body {
     user-select: none;
   }
 
-  /* Better touch scrolling on every scrollable element. Scoped only to elements
-     that actually have an overflow-* class — applying to body/html breaks iOS
-     momentum scroll. */
-  .overflow-y-auto, .overflow-auto, .touch-scroll,
-  [class*="overflow-"]:not(html):not(body) {
+  /* Better touch scrolling on real scroll containers ONLY.
+     Do NOT match overflow-hidden elements — on iOS, -webkit-overflow-scrolling
+     on a hidden container traps the touch and blocks the real scroll.
+     Do NOT set overscroll-behavior here — globally containing it blocks
+     vertical swipe chaining (the "scroll only sometimes works" bug). */
+  .overflow-y-auto, .overflow-auto, .touch-scroll {
     -webkit-overflow-scrolling: touch;
-    overscroll-behavior: contain;
   }
 }
 
@@ -1540,13 +1540,14 @@ body {
   }
 }
 
-/* Momentum scrolling + contain overscroll to inner lists (no whole-page rubber-band).
-   Applies to every Tailwind overflow utility used across the app. */
+/* Momentum scrolling on real scroll containers. overscroll-behavior is NOT
+   set here on purpose: containing it globally traps vertical swipes and makes
+   scrolling feel stuck. Apply overscroll-behavior per-container via
+   .smooth-scroll where needed. */
 .overflow-y-auto,
 .overflow-x-auto,
 .overflow-auto {
   -webkit-overflow-scrolling: touch;
-  overscroll-behavior: contain;
 }
 
 /* Snappier taps, no grey flash, kill pull-to-refresh at root (app feel). */

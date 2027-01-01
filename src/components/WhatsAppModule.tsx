@@ -3152,7 +3152,7 @@ const WhatsAppModule: React.FC<{ onBack?: () => void }> = ({ onBack }) => {
   ];
 
   return (
-    <div className="h-full flex flex-col bg-gray-50 dark:bg-gray-900 overflow-hidden">
+    <div className="flex flex-col w-full bg-gray-50 dark:bg-gray-900 h-full overflow-y-auto smooth-scroll md:min-h-0 md:overflow-hidden">
       {/* Top Navigation Bar */}
       <div className="bg-white dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700 px-4 flex items-center justify-between h-14 flex-shrink-0">
         <div className="flex items-center gap-3">
@@ -3206,8 +3206,8 @@ const WhatsAppModule: React.FC<{ onBack?: () => void }> = ({ onBack }) => {
         </div>
       </div>
 
-      {/* Content */}
-      <div className="flex-1 overflow-hidden flex">
+      {/* Content — single natural scroll on mobile, pinned panes on desktop */}
+      <div className="flex-1 flex flex-col md:flex-row md:min-h-0">
         {currentView === 'connect' && (
           <QRConnectView
             connectionStatus={connectionStatus}
