@@ -84,7 +84,7 @@ export async function handleIncomingMessage(
 
     const business = await prisma.business.findUnique({
       where: { id: businessId },
-      select: { autoReplyEnabled: true, autoReplyMessage: true, name: true },
+      select: { autoReplyEnabled: true, autoReplyMessage: true, name: true, avaSettings: true, aiAutoReplyEnabled: true },
     });
 
     // 2. Check keyword-based auto-replies first
@@ -100,7 +100,7 @@ export async function handleIncomingMessage(
     });
 
     if (keywordReply) {
-      await sendAutoReply(businessId, senderPhone, keywordReply.response, contact.id);
+      await sendWhatsAppMessage(businessId, senderPhone, keywordReply.response, contact.id);
       result.replied = true;
       result.response = keywordReply.response;
       result.channel = 'keyword';
@@ -118,7 +118,7 @@ export async function handleIncomingMessage(
         // Outside business hours — send scheduled response
         if (autopilot.welcomeMessage) {
           const afterHoursMsg = `Thanks for reaching out! Our business hours are 9 AM - 6 PM. We'll get back to you soon.\n\n${autopilot.welcomeMessage}`;
-          await sendAutoReply(businessId, senderPhone, afterHoursMsg, contact.id);
+          await sendWhatsAppMessage(businessId, senderPhone, afterHoursMsg, contact.id);
           result.replied = true;
           result.response = afterHoursMsg;
           result.channel = 'after_hours';
@@ -131,13 +131,13 @@ export async function handleIncomingMessage(
     }
 
     // 4. AI auto-reply if enabled
-    const shouldUseAI = autopilot?.aiEnabled !== false && business?.autoReplyEnabled !== false;
+    const shouldUseAI = (business?.aiAutoReplyEnabled === true || autopilot?.aiEnabled !== false) && business?.autoReplyEnabled !== false;
 
     if (shouldUseAI) {
       const aiResponse = await generateAIResponse(businessId, contact, messageText, autopilot);
 
       if (aiResponse) {
-        await sendAutoReply(businessId, senderPhone, aiResponse, contact.id);
+        await sendWhatsAppMessage(businessId, senderPhone, aiResponse, contact.id);
         result.replied = true;
         result.response = aiResponse;
         result.channel = 'ai';
@@ -147,7 +147,7 @@ export async function handleIncomingMessage(
       const reply = business.autoReplyMessage
         .replace(/{{name}}/g, contact.name || 'Customer')
         .replace(/{{business}}/g, business.name || 'Business');
-      await sendAutoReply(businessId, senderPhone, reply, contact.id);
+      await sendWhatsAppMessage(businessId, senderPhone, reply, contact.id);
       result.replied = true;
       result.response = reply;
       result.channel = 'static';
@@ -201,7 +201,7 @@ export async function handleIncomingMessage(
   }
 }
 
-// Generate AI response using the business's AI service
+// Generate AI response using the business's AI service (BYOK keys first, then platform)
 async function generateAIResponse(
   businessId: string,
   contact: any,
@@ -209,23 +209,9 @@ async function generateAIResponse(
   autopilot: any
 ): Promise<string | null> {
   try {
-    const { AIService } = await import('./ai.service.js');
-
-    const hasCredits = await AIService.useCredit(businessId, 1);
-    if (!hasCredits) {
-      return 'Thank you for your message. Our team will get back to you shortly.';
-    }
-
     const business = await prisma.business.findUnique({ where: { id: businessId } });
     const tone = autopilot?.aiTone || 'professional';
     const language = autopilot?.aiLanguage || 'english';
-
-    const systemPrompt =
-      `You are a ${tone} customer service representative for ${business?.name || 'this business'}. ` +
-      `Reply in ${language}. ` +
-      `Keep your response under 250 characters (WhatsApp friendly). ` +
-      `Do NOT use markdown formatting. Be helpful, concise, and natural. ` +
-      `If you don't know something, say you'll connect them with the team.`;
 
     // Get recent conversation context
     const recentMessages = await prisma.message.findMany({
@@ -240,11 +226,34 @@ async function generateAIResponse(
       content: m.content || '',
     }));
 
+    const systemPrompt =
+      `You are Ava, a ${tone} customer service representative for ${business?.name || 'this business'}. ` +
+      `Reply in ${language}. ` +
+      `Keep your response under 250 characters (WhatsApp friendly). ` +
+      `Do NOT use markdown formatting. Be helpful, concise, and natural. ` +
+      `If you don't know something, say you'll connect them with the team.`;
+
     const messages = [
       { role: 'system' as const, content: systemPrompt },
       ...conversationContext.slice(0, -1), // exclude current message
       { role: 'user' as const, content: messageText },
     ];
+
+    // 1. BYOK first — the business's own AI keys (Ava with user's keys)
+    try {
+      const { completeWithUserKeys } = await import('./byok-ai.service.js');
+      const { result } = await completeWithUserKeys(businessId, messages, { maxTokens: 300, temperature: 0.7 });
+      if (result?.text) return result.text;
+    } catch (byokErr: any) {
+      console.warn('[AutoReply] BYOK failed, falling back to platform AI:', byokErr?.message);
+    }
+
+    // 2. Platform fallback with credits
+    const { AIService } = await import('./ai.service.js');
+    const hasCredits = await AIService.useCredit(businessId, 1);
+    if (!hasCredits) {
+      return 'Thank you for your message. Our team will get back to you shortly.';
+    }
 
     const response = await (AIService as any).generateText(messages, { maxTokens: 300 });
     return response;
@@ -254,12 +263,11 @@ async function generateAIResponse(
   }
 }
 
-// Send auto-reply via WhatsApp
-async function sendAutoReply(
+export async function sendWhatsAppMessage(
   businessId: string,
   to: string,
   message: string,
-  contactId: string
+  contactId?: string
 ): Promise<boolean> {
   try {
     const { default: axios } = await import('axios');
@@ -285,7 +293,7 @@ async function sendAutoReply(
       await prisma.message.create({
         data: {
           businessId,
-          contactId,
+          ...(contactId ? { contactId } : {}),
           direction: 'outbound',
           type: 'text',
           content: message,
@@ -320,7 +328,7 @@ async function sendAutoReply(
       await prisma.message.create({
         data: {
           businessId,
-          contactId,
+          ...(contactId ? { contactId } : {}),
           direction: 'outbound',
           type: 'text',
           content: message,
@@ -361,7 +369,7 @@ export async function handleLeadCapture(
         .replace(/{{name}}/g, leadData.name || 'there')
         .replace(/{{business}}/g, (await prisma.business.findUnique({ where: { id: businessId } }))?.name || '');
 
-      await sendAutoReply(businessId, leadData.phone, welcomeMsg, contactId);
+      await sendWhatsAppMessage(businessId, leadData.phone, welcomeMsg, contactId);
     }
   } catch (err: any) {
     console.error('[LeadCapture] Workflow trigger failed:', err.message);

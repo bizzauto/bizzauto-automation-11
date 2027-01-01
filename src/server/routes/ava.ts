@@ -2,6 +2,8 @@
 import { authenticate } from '../middleware/auth.js';
 import { avaIntelligence } from '../services/ava-intelligence.service.js';
 import { AIService } from '../services/ai.service.js';
+import { hasActiveUserKeys, completeWithUserKeys } from '../services/byok-ai.service.js';
+import { executeAvaAction, listAvaActions } from '../services/ava-actions.service.js';
 import { prisma } from '../db.js';
 import axios from 'axios';
 import https from 'https';
@@ -103,7 +105,25 @@ router.post('/chat', authenticate, avaChatRateLimiter, async (req: any, res: Res
 
     const selectedLanguage = languageNames[language] || 'English';
 
-    // Executive Assistant system prompt with LANGUAGE support
+    // Executive Assistant system prompt with LANGUAGE support + BYOK + App-only mode + App control
+    // Check if business enabled "app-only mode" (Ava sirf app ke baare mein answer de)
+    // and "full control" (Ava app actions execute kar sake)
+    const businessRecord = await prisma.business.findUnique({
+      where: { id: businessId },
+      select: { avaSettings: true }
+    });
+    const avaSettings = (businessRecord?.avaSettings as any) || {};
+    const appOnlyMode = avaSettings.appOnlyMode !== false; // Default: ON
+    const fullControl = avaSettings.fullControl !== false; // Default: ON
+
+    const appOnlyInstruction = appOnlyMode
+      ? `\n\nIMPORTANT - APP-ONLY MODE IS ENABLED:\nYou may ONLY answer questions related to the BizzAuto app, its features, modules, settings, CRM, leads, WhatsApp automation, AI chatbots, billing, and business operations within the app.\nIf the user asks about anything NOT related to the app (general knowledge, other topics, coding help, etc.), politely respond: "Main sirf BizzAuto app se related sawaalon ke jawab de sakti hoon. App ke baare mein kuch bhi poochhiye!"\nNever answer questions about: politics, sports, movies, general knowledge, coding, or any non-app topic.`
+      : '';
+
+    const appControlInstruction = fullControl
+      ? `\n\nAPP CONTROL (you can perform actions inside this business's BizzAuto app):\nIf the user explicitly asks you to DO something (create a lead, add a contact, book an appointment, create a task/follow-up/meeting, send a WhatsApp message, update business details, trigger a workflow, or get a briefing), you may take that action.\nAt the END of your reply, on its own final line, output EXACTLY:\nAVA_ACTION:{"action":"<actionName>","params":{...}}\nAvailable actions: lead.create, lead.update, lead.list, contact.create, contact.update, contact.list, appointment.create, appointment.update, appointment.list, task.create, followup.create, meeting.create, whatsapp.send, business.update, workflow.trigger, briefing.\nRules:\n- Only emit AVA_ACTION when the user explicitly asks for that action. Never emit it speculatively or for read-only questions.\n- For actions that need data the user hasn't given, ask for it first — do NOT emit an action with made-up data.\n- whatsapp.send requires a phone number or contact name; if unsure, ask.\n- If app control is disabled by the user, do not emit AVA_ACTION.`
+      : '';
+
     const systemPrompt = `You are Ava, an elite AI Executive Assistant for a business platform called BizzAuto.
 
 CRITICAL RULE: You MUST respond in ${selectedLanguage} language ONLY. If the user speaks in any language, still respond in ${selectedLanguage}. This is mandatory.
@@ -131,7 +151,7 @@ RULES:
 - Use numbers and data from business context
 - Always offer to take action
 - Never say "As an AI" - say "Based on current data"
-- End with a follow-up question or action offer`;
+- End with a follow-up question or action offer${appOnlyInstruction}${appControlInstruction}`;
 
     // Build messages array with context
     const messages = [
@@ -140,32 +160,56 @@ RULES:
       { role: 'user', content: text }
     ];
 
-    // Call AI - try Nvidia NIM first (FREE), fallback to OpenRouter (FREE)
     let responseText = '';
-    
-    try {
-      // Try Nvidia NIM (FREE)
-      const nvidiaResponse = await fetch('https://integrate.api.nvidia.com/v1/chat/completions', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${process.env.NVIDIA_NIM_API_KEY || process.env.VITE_NVIDIA_NIM_API_KEY}`
-        },
-        body: JSON.stringify({
-          model: 'openai/gpt-oss-120b',
-          messages,
-          max_tokens: 500,
-          temperature: 0.7,
-          top_p: 0.9
-        })
-      });
+    let usedByok = false;
+    let byokProvider = '';
+    let byokLabel = '';
 
-      if (nvidiaResponse.ok) {
-        const data = await nvidiaResponse.json() as any;
-        responseText = data.choices[0]?.message?.content || '';
+    // ── BYOK: Try business's own AI keys first (no platform credits used) ──
+    try {
+      if (await hasActiveUserKeys(businessId)) {
+        const { result } = await completeWithUserKeys(
+          businessId,
+          messages,
+          { maxTokens: 500, temperature: 0.7 }
+        );
+        if (result) {
+          responseText = result.text;
+          usedByok = true;
+          byokProvider = result.provider;
+          byokLabel = result.keyLabel;
+        }
       }
-    } catch (e) {
-      console.warn('[Ava] Nvidia NIM failed, trying OpenRouter fallback');
+    } catch (byokError: any) {
+      console.warn('[Ava] BYOK path failed, falling back to platform keys:', byokError?.message);
+    }
+
+    // ── Fallback: Nvidia NIM (FREE platform key) ──
+    if (!responseText) {
+      try {
+        // Try Nvidia NIM (FREE)
+        const nvidiaResponse = await fetch('https://integrate.api.nvidia.com/v1/chat/completions', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${process.env.NVIDIA_NIM_API_KEY || process.env.VITE_NVIDIA_NIM_API_KEY}`
+          },
+          body: JSON.stringify({
+            model: 'openai/gpt-oss-120b',
+            messages,
+            max_tokens: 500,
+            temperature: 0.7,
+            top_p: 0.9
+          })
+        });
+
+        if (nvidiaResponse.ok) {
+          const data = await nvidiaResponse.json() as any;
+          responseText = data.choices[0]?.message?.content || '';
+        }
+      } catch (e) {
+        console.warn('[Ava] Nvidia NIM failed, trying OpenRouter fallback');
+      }
     }
 
     // Fallback to OpenRouter (FREE)
@@ -201,12 +245,35 @@ RULES:
       responseText = 'I apologize, but I\'m experiencing a temporary connectivity issue. Please try again in a moment. In the meantime, you can check your dashboard for the latest business metrics.';
     }
 
+    // Execute any Ava action embedded in the reply (APP CONTROL)
+    let executedAction: any = null;
+    const actionMatch = responseText.match(/AVA_ACTION:\s*(\{[\s\S]*\})\s*$/m);
+    if (actionMatch) {
+      try {
+        const parsed = JSON.parse(actionMatch[1]);
+        if (parsed?.action) {
+          const { executeAvaAction } = await import('../services/ava-actions.service.js');
+          const result = await executeAvaAction({ businessId, userId: req.user.id }, parsed.action, parsed.params || {});
+          executedAction = result;
+          const markerIndex = responseText.lastIndexOf('AVA_ACTION:');
+          const prefix = responseText.slice(0, markerIndex).trim();
+          responseText = prefix ? `${prefix}\n\n${result.message}` : result.message;
+        }
+      } catch (actionErr: any) {
+        console.warn('[Ava] Action execution failed:', actionErr?.message);
+        const markerIndex = responseText.lastIndexOf('AVA_ACTION:');
+        if (markerIndex >= 0) responseText = responseText.slice(0, markerIndex).trim();
+      }
+    }
+
     safeJson(res, 200, {
       success: true,
       data: {
         text: responseText,
-        model: 'ava-executive',
-        timestamp: new Date().toISOString()
+        model: usedByok ? `byok:${byokProvider}` : 'ava-executive',
+        timestamp: new Date().toISOString(),
+        byok: usedByok ? { provider: byokProvider, key: byokLabel } : undefined,
+        executed: executedAction || undefined,
       }
     });
   } catch (error: any) {
@@ -228,6 +295,13 @@ router.post('/command', authenticate, async (req: any, res: Response) => {
 
     const lower = command.toLowerCase();
     let result: any = { success: true, action: '' };
+
+    // Explicit action dispatch: command = "lead.create" / "appointment.create" etc.
+    const ACTION_RE = /^(lead|contact|appointment|task|followup|meeting|whatsapp|business|workflow|briefing)(?:\.[a-z_]+)?$/;
+    if (ACTION_RE.test(command.trim().toLowerCase())) {
+      result = await executeAvaAction({ businessId, userId }, command.trim().toLowerCase(), params || {});
+      return res.json(result);
+    }
 
     // Read commands
     if (lower.includes('revenue') || lower.includes('à¤ªà¥ˆà¤¸à¤¾') || lower.includes('à¤•à¤®à¤¾à¤ˆ')) {
@@ -358,6 +432,19 @@ router.post('/command', authenticate, async (req: any, res: Response) => {
         action: 'meeting_scheduled',
         message: 'Meeting has been scheduled. Check your calendar for details.'
       };
+    } else if (lower.includes('create lead') || lower.includes('add lead') || lower.includes('new lead')) {
+      result = await executeAvaAction({ businessId, userId }, 'lead.create', params || {});
+      if (!result.success) result.message += ' (params: name, phone?, email?, message?)';
+    } else if (lower.includes('create contact') || lower.includes('add contact') || lower.includes('new contact')) {
+      result = await executeAvaAction({ businessId, userId }, 'contact.create', params || {});
+      if (!result.success) result.message += ' (params: name, phone?, email?)';
+    } else if (lower.includes('send whatsapp') || lower.includes('whatsapp message') || lower.includes('send message') || lower.includes('message send')) {
+      result = await executeAvaAction({ businessId, userId }, 'whatsapp.send', params || {});
+      if (!result.success) result.message += ' (params: phone, message)';
+    } else if (lower.includes('update business') || lower.includes('change business') || lower.includes('change name')) {
+      result = await executeAvaAction({ businessId, userId }, 'business.update', params || {});
+    } else if (lower.includes('briefing') || lower.includes('summary') || lower.includes('report')) {
+      result = await executeAvaAction({ businessId, userId }, 'briefing', params || {});
     } else if (lower.includes('create invoice') || lower.includes('invoice') || lower.includes('bill') || lower.includes('à¤‡à¤¨à¤µà¥‰à¤‡à¤¸') || lower.includes('à¤¬à¤¿à¤²')) {
       result = {
         success: true,
@@ -368,7 +455,7 @@ router.post('/command', authenticate, async (req: any, res: Response) => {
       result = {
         success: false,
         action: 'unknown',
-        message: 'I can help with revenue, leads, pipeline, appointments, follow-ups, scheduling, and invoices. What would you like?'
+        message: 'I can help with revenue, leads, pipeline, appointments, follow-ups, scheduling, invoices, and app actions (create lead/contact/appointment/task, send WhatsApp, briefing). What would you like?'
       };
     }
 

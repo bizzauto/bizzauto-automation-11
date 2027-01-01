@@ -30,6 +30,8 @@ interface Business {
   website?: string;
   logoUrl?: string;
   brandColors?: { primary?: string; secondary?: string };
+  avaSettings?: { appOnlyMode?: boolean; fullControl?: boolean };
+  aiAutoReplyEnabled?: boolean;
 }
 
 interface AuthState {

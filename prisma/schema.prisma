@@ -58,6 +58,8 @@ model Business {
   website                     String?
   logoUrl                     String?
   brandColors                 Json?
+  avaSettings                 Json?
+  aiAutoReplyEnabled          Boolean                 @default(false)
   timezone                    String                  @default("Asia/Kolkata")
   contactsLimit               Int                     @default(500)
   messagesLimit               Int                     @default(1000)

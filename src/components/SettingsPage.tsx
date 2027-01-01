@@ -4,9 +4,27 @@ import { useAuthStore } from '../lib/authStore';
 import { useToast } from '../components/Toast';
 import { businessAPI, authAPI, settingsAPI, uploadAPI } from '../lib/api';
 import AiKeysPanel from './AiKeysPanel';
-import { Save, Building, Phone, Mail, MapPin, Globe, Clock, Palette, Image, Lock, Loader2, ArrowRight, ExternalLink, Upload } from 'lucide-react';
+import { Save, Building, Phone, Mail, MapPin, Globe, Clock, Palette, Image, Lock, Loader2, ArrowRight, ExternalLink, Upload, Bot } from 'lucide-react';
 
 const API_URL = import.meta.env.VITE_API_URL || '';
+
+function ToggleRow({ label, desc, checked, onChange }: { label: string; desc: string; checked: boolean; onChange: (v: boolean) => void }) {
+  return (
+    <div className="flex items-center justify-between gap-4 p-3 rounded-xl border border-gray-200 dark:border-gray-700">
+      <div className="flex-1 min-w-0">
+        <p className="text-sm font-medium text-gray-900 dark:text-white">{label}</p>
+        <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">{desc}</p>
+      </div>
+      <button
+        type="button"
+        onClick={() => onChange(!checked)}
+        className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${checked ? 'bg-blue-600' : 'bg-gray-300 dark:bg-gray-600'}`}
+      >
+        <span className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${checked ? 'translate-x-6' : 'translate-x-1'}`} />
+      </button>
+    </div>
+  );
+}
 
 export default function SettingsPage() {
   const { business, user } = useAuthStore();
@@ -35,6 +53,10 @@ export default function SettingsPage() {
     secondaryColor: business?.brandColors?.secondary || '#10B981',
     logoUrl: business?.logoUrl || '',
   });
+
+  const [avaFullControl, setAvaFullControl] = useState<boolean>((business?.avaSettings as any)?.fullControl !== false);
+  const [avaAppOnly, setAvaAppOnly] = useState<boolean>((business?.avaSettings as any)?.appOnlyMode !== false);
+  const [aiAutoReply, setAiAutoReply] = useState<boolean>(business?.aiAutoReplyEnabled === true);
 
   // Fetch white-label status
   useEffect(() => {
@@ -90,7 +112,9 @@ export default function SettingsPage() {
     try {
       const payload = {
         ...formData,
-        brandColors: { primary: formData.primaryColor, secondary: formData.secondaryColor }
+        brandColors: { primary: formData.primaryColor, secondary: formData.secondaryColor },
+        avaSettings: { fullControl: avaFullControl, appOnlyMode: avaAppOnly },
+        aiAutoReplyEnabled: aiAutoReply,
       };
       const res = await businessAPI.update(payload);
       // Update auth store with new business data (logo, colors, etc.) so sidebar reflects changes immediately
@@ -471,6 +495,35 @@ export default function SettingsPage() {
                 />
               </div>
             </div>
+          </div>
+        </div>
+
+        {/* Ava Assistant & WhatsApp Auto-Reply */}
+        <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-lg p-4 sm:p-5 md:p-6 border border-gray-200 dark:border-gray-700">
+          <h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-6 flex items-center gap-2">
+            <Bot className="text-blue-600" size={20} />
+            Ava Assistant & WhatsApp Auto-Reply
+          </h3>
+
+          <div className="space-y-4">
+            <ToggleRow
+              label="Ava full app control"
+              desc="Ava can create leads/contacts/appointments/tasks, send WhatsApp messages, trigger workflows, and more via natural language."
+              checked={avaFullControl}
+              onChange={setAvaFullControl}
+            />
+            <ToggleRow
+              label="Ava app-only mode"
+              desc="Ava only answers questions about the BizzAuto app (recommended). Disable to allow general questions."
+              checked={avaAppOnly}
+              onChange={setAvaAppOnly}
+            />
+            <ToggleRow
+              label="WhatsApp AI auto-reply (Ava)"
+              desc="When enabled, Ava replies to incoming WhatsApp messages using your own AI keys (BYOK). Static auto-reply is used otherwise."
+              checked={aiAutoReply}
+              onChange={setAiAutoReply}
+            />
           </div>
         </div>
 
