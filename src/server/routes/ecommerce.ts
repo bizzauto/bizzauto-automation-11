@@ -3,7 +3,7 @@ import { prisma } from '../db.js';
 import { authenticate, requireRole, AuthRequest } from '../middleware/auth.js';
 import crypto from 'crypto';
 import axios from 'axios';
-import { JSDOM } from 'jsdom';
+import { parse } from 'node-html-parser';
 import { lookup as dnsLookup } from 'dns/promises';
 import { isIP } from 'net';
 
@@ -224,8 +224,10 @@ function normalizeImage(src: string | null | undefined, pageUrl: string): string
 
 /** Website HTML se products extract: JSON-LD → OpenGraph → product-card links. */
 function extractProducts(html: string, pageUrl: string): ScrapedItem[] {
-  const dom = new JSDOM(html);
-  const doc = dom.window.document;
+  // node-html-parser (not jsdom): pure-JS, bundles cleanly with esbuild —
+  // jsdom pulls css-tree etc. whose `createRequire` import clashes with the
+  // esmRequireBanner in scripts/build-server.js (SyntaxError on boot).
+  const doc = parse(html);
   const items: ScrapedItem[] = [];
   const seen = new Set<string>();
 
@@ -335,7 +337,7 @@ function extractProducts(html: string, pageUrl: string): ScrapedItem[] {
       const rawHref = a.getAttribute('href') || '';
       const href = rawHref.split('#')[0];
       if (!slugRe.test(href)) continue;
-      const cls = (a.className || '') as string;
+      const cls = a.getAttribute('class') || '';
       if (/nav/i.test(cls) && !/slider|card/i.test(cls)) continue; // nav dropdown triggers skip
       let target: URL;
       try {
