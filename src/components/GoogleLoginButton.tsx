@@ -59,7 +59,11 @@ const GoogleLoginButton: React.FC<Props> = ({
       const data = await res.json();
 
       if (!res.ok || !data.success) {
-        throw new Error(data.error || 'Google sign-in failed');
+        // Prefer the server's `details` — it carries the real Google/library reason
+        // (e.g. audience mismatch, cert fetch failure) behind the generic label.
+        throw new Error(
+          data.details ? `${data.error}: ${data.details}` : data.error || 'Google sign-in failed'
+        );
       }
 
       // Store tokens and user data

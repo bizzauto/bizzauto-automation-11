@@ -22,7 +22,12 @@ const LoginPage: React.FC = () => {
   useEffect(() => {
     const oauthError = searchParams.get('error');
     if (oauthError) {
-      setError(`Google sign-in failed: ${oauthError.replace(/_/g, ' ')}. Please try again.`);
+      const detail = searchParams.get('msg');
+      setError(
+        detail
+          ? `Google sign-in failed: ${detail}`
+          : `Google sign-in failed: ${oauthError.replace(/_/g, ' ')}. Please try again.`
+      );
     }
   }, [searchParams]);
 

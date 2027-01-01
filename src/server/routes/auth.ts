@@ -190,12 +190,19 @@ router.get('/google/callback', async (req: Request, res: Response) => {
       });
     } catch (tokenErr: any) {
       console.error('Google token exchange failed:', tokenErr?.message || tokenErr);
-      return res.redirect(`${frontendUrl}/login?error=token_exchange_failed`);
+      // Surface Google's own error code/description instead of a generic label —
+      // "invalid_client" (bad secret) and "network" need different fixes.
+      const gErr: { error?: string; error_description?: string } = tokenErr?.response?.data || {};
+      const reason = gErr.error || (tokenErr?.response ? `http_${tokenErr.response.status}` : 'network_error');
+      const detail = [reason, gErr.error_description].filter(Boolean).join(' — ');
+      return res.redirect(
+        `${frontendUrl}/login?error=token_exchange_failed&msg=${encodeURIComponent(detail || 'Google rejected the token request')}`
+      );
     }
 
     if (!tokenData.id_token) {
       console.error('Google token exchange returned no id_token:', tokenData);
-      return res.redirect(`${frontendUrl}/login?error=token_exchange_failed`);
+      return res.redirect(`${frontendUrl}/login?error=token_exchange_failed&msg=${encodeURIComponent('Google returned no id_token')}`);
     }
 
     // Verify the ID token
