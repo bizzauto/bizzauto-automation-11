@@ -325,10 +325,14 @@ export default function AuthLayout({ children }: AuthLayoutProps) {
         }`}
         style={{ height: '100dvh', maxHeight: '100dvh', overflow: 'hidden' }}
       >
-        {/* Logo */}
+        {/* Logo — business.logoUrl (Settings) takes precedence over white-label branding */}
         <div className="shell-brand p-5">
           <div className="flex items-center gap-3">
-            <img src={(window as any).__WL_BRANDING?.logoUrl || "/logo.svg"} alt={(window as any).__WL_BRANDING?.brandName || "BizzAuto AI Logo"} className="h-9 w-auto flex-shrink-0" />
+            <img
+              src={business?.logoUrl || (window as any).__WL_BRANDING?.logoUrl || "/logo.svg"}
+              alt={business?.name || (window as any).__WL_BRANDING?.brandName || "BizzAuto AI Logo"}
+              className="h-9 w-auto flex-shrink-0 object-contain"
+            />
             {!collapsed && (
               <div className="min-w-0">
                 <p className="text-white font-semibold text-[15px] leading-tight truncate">{getWLBrandShort()}</p>

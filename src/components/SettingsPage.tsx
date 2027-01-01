@@ -1,10 +1,10 @@
-﻿import { useState, useEffect } from 'react';
+﻿import { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuthStore } from '../lib/authStore';
 import { useToast } from '../components/Toast';
-import { businessAPI, authAPI, settingsAPI } from '../lib/api';
+import { businessAPI, authAPI, settingsAPI, uploadAPI } from '../lib/api';
 import AiKeysPanel from './AiKeysPanel';
-import { Save, Building, Phone, Mail, MapPin, Globe, Clock, Palette, Image, Lock, Loader2, ArrowRight, ExternalLink } from 'lucide-react';
+import { Save, Building, Phone, Mail, MapPin, Globe, Clock, Palette, Image, Lock, Loader2, ArrowRight, ExternalLink, Upload } from 'lucide-react';
 
 const API_URL = import.meta.env.VITE_API_URL || '';
 
@@ -19,6 +19,8 @@ export default function SettingsPage() {
   const [passwordLoading, setPasswordLoading] = useState(false);
   const [whiteLabelActive, setWhiteLabelActive] = useState<boolean | null>(null);
   const [loadingWhiteLabel, setLoadingWhiteLabel] = useState(true);
+  const [uploadingLogo, setUploadingLogo] = useState(false);
+  const logoInputRef = useRef<HTMLInputElement>(null);
 
   const [formData, setFormData] = useState({
     name: business?.name || '',
@@ -90,7 +92,12 @@ export default function SettingsPage() {
         ...formData,
         brandColors: { primary: formData.primaryColor, secondary: formData.secondaryColor }
       };
-      await businessAPI.update(payload);
+      const res = await businessAPI.update(payload);
+      // Update auth store with new business data (logo, colors, etc.) so sidebar reflects changes immediately
+      const updatedBusiness = res.data?.data || res.data;
+      if (updatedBusiness && (updatedBusiness as any).id) {
+        useAuthStore.setState({ business: { ...business, ...updatedBusiness } });
+      }
       toast.success('Settings updated successfully');
     } catch (error: any) {
       toast.error(error.response?.data?.error || 'Failed to update settings');
@@ -127,6 +134,40 @@ export default function SettingsPage() {
       toast.success('Google account disconnected');
     } catch (error: any) {
       toast.error(error.response?.data?.error || 'Failed to disconnect Google');
+    }
+  };
+
+  const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    // Validate file type and size
+    if (!file.type.startsWith('image/')) {
+      toast.error('Please select an image file (PNG, JPG, SVG, etc.)');
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      toast.error('Image must be less than 5MB');
+      return;
+    }
+
+    setUploadingLogo(true);
+    try {
+      const res = await uploadAPI.upload(file, 'general', 'business', business?.id);
+      const uploads = res.data?.data?.uploads;
+      const url = uploads?.[0]?.url;
+      if (url) {
+        setFormData({ ...formData, logoUrl: url });
+        toast.success('Logo uploaded! Click Save to apply changes.');
+      } else {
+        toast.error('Upload succeeded but no URL returned. Please try again.');
+      }
+    } catch (error: any) {
+      toast.error(error?.response?.data?.error || error?.message || 'Failed to upload logo');
+    } finally {
+      setUploadingLogo(false);
+      // Reset input so same file can be re-selected
+      if (logoInputRef.current) logoInputRef.current.value = '';
     }
   };
 
@@ -337,15 +378,55 @@ export default function SettingsPage() {
                 <Image className="inline mr-1" size={14} />
                 Logo URL
               </label>
+              <div className="flex gap-2">
+                <input
+                  type="url"
+                  value={formData.logoUrl}
+                  onChange={(e) => setFormData({ ...formData, logoUrl: e.target.value })}
+                  className="flex-1 px-4 py-2.5 border border-gray-300 dark:border-gray-600 rounded-xl bg-white dark:bg-gray-800 text-gray-900 dark:text-white focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                  placeholder="https://example.com/logo.png"
+                />
+                <button
+                  type="button"
+                  onClick={() => logoInputRef.current?.click()}
+                  disabled={uploadingLogo}
+                  className="px-4 py-2.5 bg-blue-600 text-white rounded-xl hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors flex items-center gap-2 text-sm font-medium"
+                >
+                  {uploadingLogo ? (
+                    <Loader2 size={16} className="animate-spin" />
+                  ) : (
+                    <Upload size={16} />
+                  )}
+                  Upload
+                </button>
+              </div>
               <input
-                type="url"
-                value={formData.logoUrl}
-                onChange={(e) => setFormData({ ...formData, logoUrl: e.target.value })}
-                className="w-full px-4 py-2.5 border border-gray-300 dark:border-gray-600 rounded-xl bg-white dark:bg-gray-800 text-gray-900 dark:text-white focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-                placeholder="https://example.com/logo.png"
+                ref={logoInputRef}
+                type="file"
+                accept="image/*"
+                onChange={handleLogoUpload}
+                className="hidden"
               />
+              <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                Paste a URL or upload an image (PNG, JPG, SVG — max 5MB)
+              </p>
               {formData.logoUrl && (
-                <img src={formData.logoUrl} alt="Logo preview" className="mt-2 h-12 object-contain" />
+                <div className="mt-3 p-3 bg-gray-50 dark:bg-gray-700/50 rounded-xl flex items-center gap-3">
+                  <img
+                    src={formData.logoUrl}
+                    alt="Logo preview"
+                    className="h-12 max-w-[120px] object-contain"
+                    onError={(e) => {
+                      (e.target as HTMLImageElement).style.display = 'none';
+                    }}
+                  />
+                  <div className="flex-1 min-w-0">
+                    <p className="text-xs font-medium text-gray-600 dark:text-gray-300">Preview</p>
+                    <p className="text-xs text-gray-500 dark:text-gray-400 truncate">
+                      {formData.logoUrl}
+                    </p>
+                  </div>
+                </div>
               )}
             </div>
 
