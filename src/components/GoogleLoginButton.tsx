@@ -2,7 +2,10 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 
 const API_URL = import.meta.env.VITE_API_URL || '';
-const GOOGLE_CLIENT_ID = import.meta.env.VITE_GOOGLE_CLIENT_ID || '';
+// Build-time value (fallback). Runtime par server /api/auth/google/config se
+// source-of-truth client ID fetch hoti hai — Coolify build-arg stale hone par
+// bhi popup flow sahi client ID use kare.
+const VITE_GOOGLE_CLIENT_ID = import.meta.env.VITE_GOOGLE_CLIENT_ID || '';
 // Google Identity Services popup Android-WebView mein blocked hota hai
 // ("temporarily unavailable") — native app mein redirect flow use karte hain.
 const IS_NATIVE = typeof Capacitor !== 'undefined' && Capacitor.isNativePlatform();
@@ -44,6 +47,10 @@ const GoogleLoginButton: React.FC<Props> = ({
   const buttonRef = useRef<HTMLDivElement>(null);
   const [loading, setLoading] = useState(false);
   const [sdkReady, setSdkReady] = useState(false);
+  // Server se aayi client ID (source of truth); VITE var initial fallback hai.
+  const [googleClientId, setGoogleClientId] = useState(VITE_GOOGLE_CLIENT_ID);
+  // Config fetch resolve hone tak GIS init mat karo (warna stale ID lock-in).
+  const [configResolved, setConfigResolved] = useState(false);
   const initializedRef = useRef(false);
 
   // Handle the credential (ID token) from Google
@@ -95,10 +102,41 @@ const GoogleLoginButton: React.FC<Props> = ({
     }
   };
 
+  // Server se source-of-truth client ID lao (VITE build-arg stale ho toh bhi sahi rahe).
+  useEffect(() => {
+    if (IS_NATIVE || !API_URL) {
+      setConfigResolved(true);
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch(`${API_URL}/api/auth/google/config`);
+        if (res.ok) {
+          const json = await res.json();
+          const serverId: string | undefined = json?.data?.clientId;
+          if (!cancelled && serverId && serverId !== googleClientId) {
+            setGoogleClientId(serverId);
+          }
+        }
+      } catch {
+        // Network fail → VITE fallback hi rehne do
+      } finally {
+        // Server ID aa ya na aaye, aage badho — warna button kabhi render nahi hoga
+        if (!cancelled) setConfigResolved(true);
+      }
+    })();
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   // Initialize Google Identity Services
   useEffect(() => {
-    if (!GOOGLE_CLIENT_ID) {
-      console.warn('[WARN] VITE_GOOGLE_CLIENT_ID is not set — Google sign-in will not work.');
+    // GIS ek hi baar init hota hai — pehle client ID resolve hone do,
+    // warna stale VITE ID lock-in ho jayegi (googleInitialized guard).
+    if (!configResolved) return;
+    if (!googleClientId) {
+      console.warn('[WARN] Google client ID is not configured — Google sign-in will not work.');
       return;
     }
     // Native WebView: GIS iframe render skip karo (overlap + blocked popup)
@@ -120,7 +158,7 @@ const GoogleLoginButton: React.FC<Props> = ({
       googleInitialized = true;
 
       window.google.accounts.id.initialize({
-        client_id: GOOGLE_CLIENT_ID,
+        client_id: googleClientId,
         callback: handleCredentialResponse,
         auto_select: false,
         cancel_on_tap_outside: true,
@@ -148,7 +186,7 @@ const GoogleLoginButton: React.FC<Props> = ({
       mounted = false;
       if (retryTimer) clearTimeout(retryTimer);
     };
-  }, [GOOGLE_CLIENT_ID, text]);
+  }, [googleClientId, text]);
 
   // Fallback: manual prompt if button render fails
   const handleClick = () => {
@@ -177,7 +215,7 @@ const GoogleLoginButton: React.FC<Props> = ({
     }
   };
 
-  if (!GOOGLE_CLIENT_ID) {
+  if (!googleClientId) {
     return null;
   }
 

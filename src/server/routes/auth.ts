@@ -75,6 +75,17 @@ const socialAuthLimiter = rateLimit({
 const googleClient = new OAuth2Client(process.env.GOOGLE_CLIENT_ID);
 
 // ==================== GOOGLE OAUTH REDIRECT FLOW ====================
+// GET /api/auth/google/config - Public: expose the server's Google client ID.
+// Frontend bundle mein client ID build-time bake hoti hai (VITE_GOOGLE_CLIENT_ID),
+// jo Coolify build-arg stale hone par galat reh sakti hai. Server env hi
+// source-of-truth hai — popup flow isi ko prefer karta hai.
+router.get('/google/config', (req: Request, res: Response) => {
+  res.json({
+    success: true,
+    data: { clientId: process.env.GOOGLE_CLIENT_ID || '' },
+  });
+});
+
 // GET /api/auth/google/url - Generate Google OAuth URL for redirect
 router.get('/google/url', (req: Request, res: Response) => {
   const clientId = process.env.GOOGLE_CLIENT_ID;
