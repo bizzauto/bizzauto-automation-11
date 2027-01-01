@@ -201,7 +201,7 @@ const UnofficialWhatsAppSettings: React.FC = () => {
               <Server className="w-6 h-6" />
             </div>
             <div>
-              <h1 className="text-xl sm:text-2xl font-bold">Unofficial WhatsApp API</h1>
+              <h1 className="text-xl sm:text-2xl font-bold">Virtual WhatsApp API</h1>
               <p className="text-sm text-white/80">Connect via SMS Gate Hub, WPPConnect, Venom, or any Baileys-based gateway</p>
             </div>
           </div>

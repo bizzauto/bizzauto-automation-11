@@ -674,6 +674,26 @@ body {
   -webkit-overflow-scrolling: touch;
   overscroll-behavior: contain;
 }
+
+/* Horizontal warning ticker (single line, seamless loop) — Evolution API safety notice */
+@keyframes wa-ticker-scroll {
+  from { transform: translateX(0); }
+  to { transform: translateX(-50%); }
+}
+.warning-ticker {
+  overflow: hidden;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.warning-ticker-track {
+  display: inline-flex;
+  align-items: center;
+  will-change: transform;
+  animation: wa-ticker-scroll 24s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .warning-ticker-track { animation: none; }
+}
 /* If you need to prevent bounce on a specific scroll container, set
    overscroll-behavior: contain on that container, NOT on html. */
 

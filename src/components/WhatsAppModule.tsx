@@ -10,7 +10,7 @@ import {
   Wifi, WifiOff, QrCode, Smartphone, LogOut, Link2,
   Star, Tag, Calendar, BarChart3, ExternalLink,
   AlertCircle, CheckCircle, VolumeX
-, Loader, Server} from 'lucide-react';
+, Loader, Server, LayoutGrid} from 'lucide-react';
 import apiClient, { whatsappAPI } from '../lib/api';
 import { useIsMobile } from '../hooks/useViewport';
 import { useToast } from './Toast';
@@ -77,7 +77,30 @@ interface AutoReplyRule {
 
 type WAView = 'connect' | 'chats' | 'broadcast' | 'templates' | 'campaigns' | 'scheduled' | 'settings' | 'chatbot' | 'claude' | 'unofficial';
 type ConnectionStatus = 'disconnected' | 'scanning' | 'connecting' | 'connected';
-type ConnectionMode = 'meta' | 'evolution';
+type ConnectionMode = 'meta' | 'evolution' | 'unofficial';
+type WAMenuStyle = 'grid' | 'compact';
+
+const WA_MENU_STYLE_KEY = 'waMenuStyle';
+const WA_HIDE_VIRTUAL_KEY = 'waHideVirtual';
+const WA_HIDE_EVOLUTION_KEY = 'waHideEvolution';
+
+function getWAMenuStyle(): WAMenuStyle {
+  try { return localStorage.getItem(WA_MENU_STYLE_KEY) === 'compact' ? 'compact' : 'grid'; } catch { return 'grid'; }
+}
+
+function setWAMenuStyle(style: WAMenuStyle) {
+  try { localStorage.setItem(WA_MENU_STYLE_KEY, style); } catch { /* ignore */ }
+  window.dispatchEvent(new Event('wa-menu-style-change'));
+}
+
+function getWAHide(key: string): boolean {
+  try { return localStorage.getItem(key) === '1'; } catch { return false; }
+}
+
+function setWAHide(key: string, hidden: boolean) {
+  try { localStorage.setItem(key, hidden ? '1' : '0'); } catch { /* ignore */ }
+  window.dispatchEvent(new Event('wa-hide-change'));
+}
 
 interface EvolutionConfig {
   baseUrl: string;
@@ -226,10 +249,16 @@ const QRConnectView: React.FC<{
   pairingCode?: string;
   needsPairingPhone?: boolean;
   onPairingConnect?: (phone: string) => void;
-}> = ({ connectionStatus, connectedPhone, onConnect, onDisconnect, onRefreshQR, qrValue, connectionMode = 'qr', onModeChange = () => { }, evolutionConfig = { baseUrl: '', apiKey: '', instanceName: '', phone: '', configured: false }, onEvolutionConfigChange = () => { }, onEvolutionConnect = () => { }, apiError = null, isMobileDevice = false, pairingCode = '', needsPairingPhone = false, onPairingConnect = () => { } }) => {
+  hideVirtual?: boolean;
+  hideEvolution?: boolean;
+}> = ({ connectionStatus, connectedPhone, onConnect, onDisconnect, onRefreshQR, qrValue, connectionMode = 'qr', onModeChange = () => { }, evolutionConfig = { baseUrl: '', apiKey: '', instanceName: '', phone: '', configured: false }, onEvolutionConfigChange = () => { }, onEvolutionConnect = () => { }, apiError = null, isMobileDevice = false, pairingCode = '', needsPairingPhone = false, onPairingConnect = () => { }, hideVirtual = false, hideEvolution = false }) => {
   const [step, setStep] = useState(0);
   const [showEvolutionForm, setShowEvolutionForm] = useState(false);
   const [pairingPhone, setPairingPhone] = useState('');
+
+  // "Virtual WhatsApp" (unofficial) tab reuses the Evolution API connect flow —
+  // it connects a virtual/3rd-party number through the Evolution gateway.
+  const isVirtual = connectionMode === 'unofficial';
 
   useEffect(() => {
     if (connectionStatus === 'scanning') {
@@ -320,7 +349,7 @@ const QRConnectView: React.FC<{
         {/* Connection Mode Selector � sticky so it is always reachable on mobile */}
         <div className="sticky top-0 z-20 -mx-6 sm:-mx-10 px-6 sm:px-10 pt-6 sm:pt-10 pb-3 bg-white dark:bg-gray-800 mb-3 rounded-t-2xl">
           <div className="flex justify-center">
-            <div className="inline-flex bg-gray-100 dark:bg-gray-700 rounded-xl p-1">
+            <div className="inline-flex bg-gray-100 dark:bg-gray-700 rounded-xl p-1 flex-wrap justify-center gap-1">
               <button
                 onClick={() => onModeChange('meta')}
                 className={`px-4 py-2 rounded-lg text-sm font-medium transition-all flex items-center gap-2 ${connectionMode === 'meta' ? 'bg-white dark:bg-gray-600 shadow-sm text-green-700 dark:text-green-300' : 'text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200'
@@ -329,14 +358,26 @@ const QRConnectView: React.FC<{
                 <Shield size={16} />
                 Meta Official API
               </button>
-              <button
-                onClick={() => onModeChange('evolution')}
-                className={`px-4 py-2 rounded-lg text-sm font-medium transition-all flex items-center gap-2 ${connectionMode === 'evolution' ? 'bg-white dark:bg-gray-600 shadow-sm text-purple-700 dark:text-purple-300' : 'text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200'
-                  }`}
-              >
-                <Zap size={16} />
-                Evolution API
-              </button>
+              {!hideEvolution && (
+                <button
+                  onClick={() => onModeChange('evolution')}
+                  className={`px-4 py-2 rounded-lg text-sm font-medium transition-all flex items-center gap-2 ${connectionMode === 'evolution' ? 'bg-white dark:bg-gray-600 shadow-sm text-purple-700 dark:text-purple-300' : 'text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200'
+                    }`}
+                >
+                  <Zap size={16} />
+                  Evolution API
+                </button>
+              )}
+              {!hideVirtual && (
+                <button
+                  onClick={() => onModeChange('unofficial')}
+                  className={`px-4 py-2 rounded-lg text-sm font-medium transition-all flex items-center gap-2 ${connectionMode === 'unofficial' ? 'bg-white dark:bg-gray-600 shadow-sm text-blue-700 dark:text-blue-300' : 'text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200'
+                    }`}
+                >
+                  <Server size={16} />
+                  Virtual WhatsApp
+                </button>
+              )}
             </div>
           </div>
         </div>
@@ -423,16 +464,20 @@ const QRConnectView: React.FC<{
             </div>
           </div>
         ) : (
-          /* Evolution API Mode */
+          /* Evolution API / Virtual WhatsApp Mode */
           <div className="max-w-lg mx-auto">
             {!showEvolutionForm ? (
               <div className="text-center">
-                <div className="w-20 h-20 bg-purple-100 rounded-2xl flex items-center justify-center mx-auto mb-4">
-                  <Zap size={40} className="text-purple-600 dark:text-purple-400" />
+                <div className={`w-20 h-20 ${isVirtual ? 'bg-blue-100' : 'bg-purple-100'} rounded-2xl flex items-center justify-center mx-auto mb-4`}>
+                  {isVirtual
+                    ? <Server size={40} className="text-blue-600 dark:text-blue-400" />
+                    : <Zap size={40} className="text-purple-600 dark:text-purple-400" />}
                 </div>
-                <h3 className="text-xl font-bold text-gray-900 dark:text-white mb-2">Evolution API</h3>
+                <h3 className="text-xl font-bold text-gray-900 dark:text-white mb-2">{isVirtual ? 'Virtual WhatsApp' : 'Evolution API'}</h3>
                 <p className="text-gray-500 dark:text-gray-400 text-sm mb-6">
-                  Connect via Evolution API for WhatsApp Web-based messaging. Scan QR code from your phone to link devices.
+                  {isVirtual
+                    ? 'Connect a virtual / unofficial WhatsApp number through the Evolution API gateway. Scan QR code from your phone to link devices.'
+                    : 'Connect via Evolution API for WhatsApp Web-based messaging. Scan QR code from your phone to link devices.'}
                 </p>
 
                 {evolutionConfig.configured ? (
@@ -583,7 +628,7 @@ const QRConnectView: React.FC<{
                         <div className="bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800 rounded-xl p-4 flex items-center gap-3">
                           <CheckCircle size={20} className="text-green-600 dark:text-green-400" />
                           <div className="text-left">
-                            <p className="text-sm font-medium text-green-800 dark:text-green-300">Evolution API Configured</p>
+                            <p className="text-sm font-medium text-green-800 dark:text-green-300">{isVirtual ? 'Virtual WhatsApp (Evolution) Configured' : 'Evolution API Configured'}</p>
                             <p className="text-xs text-green-600 dark:text-green-400">{evolutionConfig.baseUrl}</p>
                           </div>
                         </div>
@@ -609,14 +654,16 @@ const QRConnectView: React.FC<{
                     className="w-full px-4 sm:px-5 md:px-6 py-3 bg-purple-600 text-white rounded-xl hover:bg-purple-700 transition-colors font-semibold shadow-lg shadow-purple-500/30 flex items-center justify-center gap-2"
                   >
                     <SettingsIcon size={20} />
-                    Configure Evolution API
+                    {isVirtual ? 'Configure Virtual WhatsApp (Evolution)' : 'Configure Evolution API'}
                   </button>
                 )}
 
-                <div className="mt-6 p-4 bg-purple-50 dark:bg-purple-900/20 border border-purple-200 dark:border-purple-800 rounded-xl text-left">
-                  <p className="text-sm font-medium text-purple-800 dark:text-purple-300 mb-2">What is Evolution API?</p>
-                  <p className="text-xs text-purple-600 dark:text-purple-400">
-                    Evolution API is an open-source WhatsApp Web API that lets you connect via QR code scanning � no Meta Business approval needed. Perfect for small businesses and quick setup.
+                <div className={`mt-6 p-4 ${isVirtual ? 'bg-blue-50 dark:bg-blue-900/20 border-blue-200 dark:border-blue-800' : 'bg-purple-50 dark:bg-purple-900/20 border-purple-200 dark:border-purple-800'} border rounded-xl text-left`}>
+                  <p className={`text-sm font-medium ${isVirtual ? 'text-blue-800 dark:text-blue-300' : 'text-purple-800 dark:text-purple-300'} mb-2`}>{isVirtual ? 'What is Virtual WhatsApp?' : 'What is Evolution API?'}</p>
+                  <p className={`text-xs ${isVirtual ? 'text-blue-600 dark:text-blue-400' : 'text-purple-600 dark:text-purple-400'}`}>
+                    {isVirtual
+                      ? 'Virtual WhatsApp connects an unofficial / 3rd-party WhatsApp number through the Evolution API gateway — no Meta Business approval needed. Use a temporary number; unofficial APIs carry a ban risk.'
+                      : 'Evolution API is an open-source WhatsApp Web API that lets you connect via QR code scanning — no Meta Business approval needed. Perfect for small businesses and quick setup.'}
                   </p>
                 </div>
               </div>
@@ -625,7 +672,7 @@ const QRConnectView: React.FC<{
                 <button onClick={() => setShowEvolutionForm(false)} className="flex items-center gap-1 text-sm text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:text-gray-200 mb-4">
                   <ArrowLeft size={14} /> Back
                 </button>
-                <h3 className="text-lg font-bold text-gray-900 dark:text-white mb-4">Evolution API Configuration</h3>
+                <h3 className="text-lg font-bold text-gray-900 dark:text-white mb-4">{isVirtual ? 'Virtual WhatsApp Configuration' : 'Evolution API Configuration'}</h3>
                 <div className="space-y-4">
                   <div>
                     <label className="block text-sm font-medium text-gray-700 dark:text-gray-200 mb-1">API Base URL</label>
@@ -2132,6 +2179,13 @@ const WhatsAppSettingsView: React.FC = () => {
   const [newResponse, setNewResponse] = useState('');
   const [businessHoursEnabled, setBusinessHoursEnabled] = useState(true);
 
+  // Navigation menu style (grid vs compact) — shared with module topbar
+  const [menuStyle, setMenuStyle] = useState<WAMenuStyle>(getWAMenuStyle);
+
+  // Connection option visibility — hide/show Virtual WhatsApp + Evolution API
+  const [hideVirtual, setHideVirtual] = useState(() => getWAHide(WA_HIDE_VIRTUAL_KEY));
+  const [hideEvolution, setHideEvolution] = useState(() => getWAHide(WA_HIDE_EVOLUTION_KEY));
+
   return (
     <div className="flex-1 flex flex-col bg-gray-50 dark:bg-gray-900">
       <div className="bg-white dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700 px-4 sm:px-5 md:px-6 py-4">
@@ -2141,6 +2195,88 @@ const WhatsAppSettingsView: React.FC = () => {
 
       <div className="flex-1 overflow-y-auto p-4 sm:p-5 md:p-6">
         <div className="max-w-3xl mx-auto space-y-6">
+          {/* Navigation Menu Style */}
+          <div className="bg-white dark:bg-gray-800 rounded-2xl border border-gray-200 dark:border-gray-700 p-4 sm:p-5 md:p-6">
+            <div className="flex items-center gap-3 mb-4">
+              <div className="w-10 h-10 bg-indigo-100 dark:bg-indigo-900/40 rounded-lg flex items-center justify-center"><LayoutGrid size={20} className="text-indigo-600 dark:text-indigo-400" /></div>
+              <div>
+                <h3 className="font-semibold text-gray-900 dark:text-white">Navigation Menu Style</h3>
+                <p className="text-xs text-gray-500 dark:text-gray-400">Choose how the WhatsApp menu looks on mobile — grid shows every option with labels, compact is a single icon row</p>
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <button
+                onClick={() => { setMenuStyle('grid'); setWAMenuStyle('grid'); }}
+                className={`flex flex-col items-center gap-2 rounded-xl border-2 p-4 transition-all ${menuStyle === 'grid' ? 'border-green-500 bg-green-50 dark:bg-green-900/20' : 'border-gray-200 dark:border-gray-700 hover:border-gray-300 dark:hover:border-gray-600'}`}
+              >
+                <div className="grid grid-cols-3 gap-1 w-full max-w-[120px]">
+                  {[0, 1, 2, 3, 4, 5, 6, 7, 8].map(i => (
+                    <div key={i} className="h-4 rounded bg-gray-300 dark:bg-gray-600" />
+                  ))}
+                </div>
+                <span className="text-sm font-medium text-gray-900 dark:text-white">Grid Menu</span>
+                <span className="text-[11px] text-gray-500 dark:text-gray-400 text-center">3-column grid, har option label ke saath (recommended)</span>
+              </button>
+              <button
+                onClick={() => { setMenuStyle('compact'); setWAMenuStyle('compact'); }}
+                className={`flex flex-col items-center gap-2 rounded-xl border-2 p-4 transition-all ${menuStyle === 'compact' ? 'border-green-500 bg-green-50 dark:bg-green-900/20' : 'border-gray-200 dark:border-gray-700 hover:border-gray-300 dark:hover:border-gray-600'}`}
+              >
+                <div className="flex items-end justify-center gap-1 w-full max-w-[120px]">
+                  {[0, 1, 2, 3, 4, 5, 6, 7].map(i => (
+                    <div key={i} className="w-3 h-5 rounded bg-gray-300 dark:bg-gray-600" />
+                  ))}
+                </div>
+                <span className="text-sm font-medium text-gray-900 dark:text-white">Compact Menu</span>
+                <span className="text-[11px] text-gray-500 dark:text-gray-400 text-center">Single row, sirf icons</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Show / Hide Connection Options */}
+          <div className="bg-white dark:bg-gray-800 rounded-2xl border border-gray-200 dark:border-gray-700 p-4 sm:p-5 md:p-6">
+            <div className="flex items-center gap-3 mb-4">
+              <div className="w-10 h-10 bg-slate-100 dark:bg-slate-800 rounded-lg flex items-center justify-center"><Server size={20} className="text-slate-600 dark:text-slate-400" /></div>
+              <div>
+                <h3 className="font-semibold text-gray-900 dark:text-white">Connection Options Visibility</h3>
+                <p className="text-xs text-gray-500 dark:text-gray-400">Menu aur Connect screen mein kaun se connection options dikhayein (hide/show)</p>
+              </div>
+            </div>
+            <div className="space-y-3">
+              <div className="flex items-center justify-between p-3 rounded-xl border border-gray-200 dark:border-gray-700">
+                <div className="flex items-center gap-3">
+                  <Server size={18} className="text-blue-600 dark:text-blue-400" />
+                  <div>
+                    <p className="text-sm font-medium text-gray-900 dark:text-white">Virtual WhatsApp</p>
+                    <p className="text-xs text-gray-500 dark:text-gray-400">Unofficial / 3rd-party number (Evolution gateway)</p>
+                  </div>
+                </div>
+                <button
+                  onClick={() => { const v = !hideVirtual; setHideVirtual(v); setWAHide(WA_HIDE_VIRTUAL_KEY, v); }}
+                  className={`relative w-12 h-6 rounded-full transition-colors ${!hideVirtual ? 'bg-green-500' : 'bg-gray-300'}`}
+                  title={hideVirtual ? 'Show Virtual WhatsApp' : 'Hide Virtual WhatsApp'}
+                >
+                  <div className={`absolute w-5 h-5 bg-white dark:bg-gray-300 rounded-full top-0.5 transition-transform shadow-sm ${!hideVirtual ? 'translate-x-6' : 'translate-x-0.5'}`} />
+                </button>
+              </div>
+              <div className="flex items-center justify-between p-3 rounded-xl border border-gray-200 dark:border-gray-700">
+                <div className="flex items-center gap-3">
+                  <Zap size={18} className="text-purple-600 dark:text-purple-400" />
+                  <div>
+                    <p className="text-sm font-medium text-gray-900 dark:text-white">Evolution API</p>
+                    <p className="text-xs text-gray-500 dark:text-gray-400">WhatsApp Web API connect option</p>
+                  </div>
+                </div>
+                <button
+                  onClick={() => { const v = !hideEvolution; setHideEvolution(v); setWAHide(WA_HIDE_EVOLUTION_KEY, v); }}
+                  className={`relative w-12 h-6 rounded-full transition-colors ${!hideEvolution ? 'bg-green-500' : 'bg-gray-300'}`}
+                  title={hideEvolution ? 'Show Evolution API' : 'Hide Evolution API'}
+                >
+                  <div className={`absolute w-5 h-5 bg-white dark:bg-gray-300 rounded-full top-0.5 transition-transform shadow-sm ${!hideEvolution ? 'translate-x-6' : 'translate-x-0.5'}`} />
+                </button>
+              </div>
+            </div>
+          </div>
+
           {/* Anti-Ban Protection */}
           <div className="bg-white dark:bg-gray-800 rounded-2xl border border-gray-200 dark:border-gray-700 p-4 sm:p-5 md:p-6">
             <div className="flex items-center justify-between mb-1">
@@ -2813,6 +2949,9 @@ const ScheduledMessagesView: React.FC = () => {
 
 const WhatsAppModule: React.FC<{ onBack?: () => void }> = ({ onBack }) => {
   const [currentView, setCurrentView] = useState<WAView>('chats');
+  const [menuStyle, setMenuStyle] = useState<WAMenuStyle>(getWAMenuStyle);
+  const [hideVirtual, setHideVirtual] = useState(() => getWAHide(WA_HIDE_VIRTUAL_KEY));
+  const [hideEvolution, setHideEvolution] = useState(() => getWAHide(WA_HIDE_EVOLUTION_KEY));
   const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>('disconnected');
   const [connectedPhone, setConnectedPhone] = useState('');
   const [qrValue, setQrValue] = useState(`WACONNECT-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`);
@@ -2834,6 +2973,23 @@ const WhatsAppModule: React.FC<{ onBack?: () => void }> = ({ onBack }) => {
   const [evolutionPairingCode, setEvolutionPairingCode] = useState('');
   const [apiError, setApiError] = useState<string | null>(null);
   const isMobile = useIsMobile();
+
+  // Menu style (grid vs compact) — synced with WhatsApp Settings option
+  useEffect(() => {
+    const onMenuStyleChange = () => setMenuStyle(getWAMenuStyle());
+    window.addEventListener('wa-menu-style-change', onMenuStyleChange);
+    return () => window.removeEventListener('wa-menu-style-change', onMenuStyleChange);
+  }, []);
+
+  // Hide/show Virtual WhatsApp + Evolution API options — synced with WhatsApp Settings
+  useEffect(() => {
+    const onHideChange = () => {
+      setHideVirtual(getWAHide(WA_HIDE_VIRTUAL_KEY));
+      setHideEvolution(getWAHide(WA_HIDE_EVOLUTION_KEY));
+    };
+    window.addEventListener('wa-hide-change', onHideChange);
+    return () => window.removeEventListener('wa-hide-change', onHideChange);
+  }, []);
 
   // Handle OAuth redirect params (success/error from Meta callback)
   useEffect(() => {
@@ -3147,62 +3303,137 @@ const WhatsAppModule: React.FC<{ onBack?: () => void }> = ({ onBack }) => {
     { id: 'templates', label: 'Templates', icon: <FileText size={18} /> },
     { id: 'connect', label: 'Connection', icon: connectionStatus === 'connected' ? <Wifi size={18} /> : <WifiOff size={18} /> },
     { id: 'claude', label: 'Claude AI', icon: <Bot size={18} /> },
-    { id: 'unofficial', label: 'Unofficial', icon: <Server size={18} /> },
+    ...(!hideVirtual ? [{ id: 'unofficial' as WAView, label: 'Virtual WhatsApp', icon: <Server size={18} /> }] : []),
     { id: 'settings', label: 'Settings', icon: <SettingsIcon size={18} /> },
   ];
 
   return (
     <div className="flex flex-col w-full bg-gray-50 dark:bg-gray-900 h-full overflow-y-auto smooth-scroll md:min-h-0 md:overflow-hidden">
-      {/* Top Navigation Bar */}
-      <div className="bg-white dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700 px-4 flex items-center justify-between h-14 flex-shrink-0">
-        <div className="flex items-center gap-3">
-          <button onClick={onBack} className="p-2 hover:bg-gray-100 dark:hover:bg-gray-700 dark:bg-gray-700 rounded-lg text-gray-600 dark:text-gray-300" title="Back to Dashboard">
-            <ArrowLeft size={20} />
-          </button>
-          <div className="w-px h-6 bg-gray-200" />
-          <div className="flex items-center gap-2">
-            <div className="w-8 h-8 bg-green-500 rounded-lg flex items-center justify-center">
-              <MessageSquare size={18} className="text-white" />
+      {/* Top Navigation Bar — grid (default, old-style): wraps into a visible
+          3-column grid on mobile so every option is reachable. compact: single row */}
+      {menuStyle === 'grid' ? (
+        <div className="bg-white dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700 px-3 py-2 md:px-4 md:py-0 flex flex-col lg:flex-row lg:items-center lg:justify-between lg:h-14 flex-shrink-0 gap-2">
+          <div className="flex items-center justify-between gap-2 lg:justify-start">
+            <div className="flex items-center gap-2 lg:gap-3 min-w-0">
+              <button onClick={onBack} className="hidden lg:block p-2 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg text-gray-600 dark:text-gray-300 flex-shrink-0" title="Back to Dashboard">
+                <ArrowLeft size={20} />
+              </button>
+              <div className="w-px h-6 bg-gray-200 hidden lg:block" />
+              <div className="w-8 h-8 bg-green-500 rounded-lg flex items-center justify-center flex-shrink-0">
+                <MessageSquare size={18} className="text-white" />
+              </div>
+              <div className="min-w-0">
+                <h1 className="text-sm font-bold text-gray-900 dark:text-white truncate">WhatsApp Business</h1>
+                <div className="flex items-center gap-1.5">
+                  <div className={`w-2 h-2 rounded-full flex-shrink-0 ${connectionStatus === 'connected' ? 'bg-green-500' : 'bg-red-500'}`} />
+                  <span className={`text-xs truncate ${connectionStatus === 'connected' ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400'}`}>
+                    {connectionStatus === 'connected'
+                      ? `Connected${connectionMode === 'evolution' ? ' (Evolution)' : connectionMode === 'unofficial' ? ' (Virtual WhatsApp)' : ''} ${connectedPhone}`
+                      : `Disconnected${apiLoading ? ' - Loading...' : ''}`}
+                  </span>
+                </div>
+              </div>
             </div>
-            <div>
-              <h1 className="text-sm font-bold text-gray-900 dark:text-white">WhatsApp Business</h1>
-              <div className="flex items-center gap-1.5">
-                <div className={`w-2 h-2 rounded-full ${connectionStatus === 'connected' ? 'bg-green-500' : 'bg-red-500'}`} />
-                <span className={`text-xs ${connectionStatus === 'connected' ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400'}`}>
-                  {connectionStatus === 'connected'
-                    ? `Connected${connectionMode === 'evolution' ? ' (Evolution)' : ''} ${connectedPhone}`
-                    : `Disconnected${apiLoading ? ' - Loading...' : ''}`}
-                </span>
+
+            <div className="flex items-center gap-1 lg:hidden">
+              <button className="p-2 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg text-gray-600 dark:text-gray-300" title="Notifications"><Bell size={18} /></button>
+              <button className="p-2 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg text-gray-600 dark:text-gray-300" title="Analytics"><BarChart3 size={18} /></button>
+            </div>
+          </div>
+
+          {/* Nav Items: 3-column grid on phones, 5-column on tablets, single row on desktop */}
+          <div className="grid grid-cols-3 sm:grid-cols-5 lg:flex lg:items-center gap-1 w-full lg:w-auto">
+            {navItems.map(item => (
+              <button
+                key={item.id}
+                onClick={() => setCurrentView(item.id)}
+                className={`relative flex items-center justify-center lg:justify-start gap-1 lg:gap-1.5 px-2 py-2 lg:px-3 lg:py-2 rounded-lg text-[11px] lg:text-sm font-medium transition-all min-w-0 ${currentView === item.id
+                  ? 'bg-green-50 dark:bg-green-900/30 text-green-700 dark:text-green-300'
+                  : 'text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700'
+                  }`}
+              >
+                <span className="flex-shrink-0">{item.icon}</span>
+                <span className="truncate">{item.label}</span>
+                {item.badge && item.badge > 0 && (
+                  <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 bg-red-500 text-white text-[10px] font-bold rounded-full flex items-center justify-center">
+                    {item.badge}
+                  </span>
+                )}
+              </button>
+            ))}
+          </div>
+
+          <div className="hidden lg:flex items-center gap-2">
+            <button className="p-2 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg text-gray-600 dark:text-gray-300" title="Notifications"><Bell size={18} /></button>
+            <button className="p-2 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg text-gray-600 dark:text-gray-300" title="Analytics"><BarChart3 size={18} /></button>
+          </div>
+        </div>
+      ) : (
+        <div className="bg-white dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700 px-4 flex items-center justify-between h-14 flex-shrink-0">
+          <div className="flex items-center gap-3">
+            <button onClick={onBack} className="p-2 hover:bg-gray-100 dark:hover:bg-gray-700 dark:bg-gray-700 rounded-lg text-gray-600 dark:text-gray-300" title="Back to Dashboard">
+              <ArrowLeft size={20} />
+            </button>
+            <div className="w-px h-6 bg-gray-200" />
+            <div className="flex items-center gap-2">
+              <div className="w-8 h-8 bg-green-500 rounded-lg flex items-center justify-center">
+                <MessageSquare size={18} className="text-white" />
+              </div>
+              <div>
+                <h1 className="text-sm font-bold text-gray-900 dark:text-white">WhatsApp Business</h1>
+                <div className="flex items-center gap-1.5">
+                  <div className={`w-2 h-2 rounded-full ${connectionStatus === 'connected' ? 'bg-green-500' : 'bg-red-500'}`} />
+                  <span className={`text-xs ${connectionStatus === 'connected' ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400'}`}>
+                    {connectionStatus === 'connected'
+                      ? `Connected${connectionMode === 'evolution' ? ' (Evolution)' : connectionMode === 'unofficial' ? ' (Virtual WhatsApp)' : ''} ${connectedPhone}`
+                      : `Disconnected${apiLoading ? ' - Loading...' : ''}`}
+                  </span>
+                </div>
               </div>
             </div>
           </div>
-        </div>
 
-        {/* Nav Items */}
-        <div className="flex items-center gap-1">
-          {navItems.map(item => (
-            <button
-              key={item.id}
-              onClick={() => setCurrentView(item.id)}
-              className={`relative flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-medium transition-all ${currentView === item.id
-                ? 'bg-green-50 dark:bg-green-900/30 text-green-700 dark:text-green-300'
-                : 'text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700'
-                }`}
-            >
-              {item.icon}
-              <span className="hidden md:inline">{item.label}</span>
-              {item.badge && item.badge > 0 && (
-                <span className="absolute -top-1 -right-1 w-4 h-4 bg-red-500 text-white text-[10px] font-bold rounded-full flex items-center justify-center">
-                  {item.badge}
-                </span>
-              )}
-            </button>
+          {/* Nav Items */}
+          <div className="flex items-center gap-1">
+            {navItems.map(item => (
+              <button
+                key={item.id}
+                onClick={() => setCurrentView(item.id)}
+                className={`relative flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-medium transition-all ${currentView === item.id
+                  ? 'bg-green-50 dark:bg-green-900/30 text-green-700 dark:text-green-300'
+                  : 'text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700'
+                  }`}
+              >
+                {item.icon}
+                <span className="hidden md:inline">{item.label}</span>
+                {item.badge && item.badge > 0 && (
+                  <span className="absolute -top-1 -right-1 w-4 h-4 bg-red-500 text-white text-[10px] font-bold rounded-full flex items-center justify-center">
+                    {item.badge}
+                  </span>
+                )}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button className="p-2 hover:bg-gray-100 dark:hover:bg-gray-700 dark:bg-gray-700 rounded-lg text-gray-600 dark:text-gray-300"><Bell size={18} /></button>
+            <button className="p-2 hover:bg-gray-100 dark:hover:bg-gray-700 dark:bg-gray-700 rounded-lg text-gray-600 dark:text-gray-300"><BarChart3 size={18} /></button>
+          </div>
+        </div>
+      )}
+
+      {/* Horizontally scrolling safety notice for Evolution API */}
+      <div
+        className="bg-amber-50 dark:bg-amber-950/40 border-b border-amber-300 dark:border-amber-800/60 py-1.5 flex-shrink-0 warning-ticker"
+        role="note"
+        aria-label="Evolution API safety warning"
+      >
+        <div className="warning-ticker-track text-xs sm:text-sm font-semibold text-amber-900 dark:text-amber-200">
+          {[0, 1, 2, 3].map(i => (
+            <span key={i} className="px-8 whitespace-nowrap">
+              ⚠️ Evolution API use karte samay temporary number use karo — high chances of WhatsApp ban
+            </span>
           ))}
-        </div>
-
-        <div className="flex items-center gap-2">
-          <button className="p-2 hover:bg-gray-100 dark:hover:bg-gray-700 dark:bg-gray-700 rounded-lg text-gray-600 dark:text-gray-300"><Bell size={18} /></button>
-          <button className="p-2 hover:bg-gray-100 dark:hover:bg-gray-700 dark:bg-gray-700 rounded-lg text-gray-600 dark:text-gray-300"><BarChart3 size={18} /></button>
         </div>
       </div>
 
@@ -3229,6 +3460,8 @@ const WhatsAppModule: React.FC<{ onBack?: () => void }> = ({ onBack }) => {
               return isMobile && !(d.length >= 10 && d.length <= 15 && d !== '919999999999');
             })()}
             onPairingConnect={handlePairingConnect}
+            hideVirtual={hideVirtual}
+            hideEvolution={hideEvolution}
           />
         )}
         {currentView === 'chats' && (
