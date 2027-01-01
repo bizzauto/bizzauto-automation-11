@@ -685,7 +685,7 @@ export default function AuthLayout({ children }: AuthLayoutProps) {
 
         {/* ===== PAGE CONTENT ===== */}
         <div
-          className={`flex-1 overflow-y-auto ${isPremium ? 'dp-content' : ''}`}
+          className={`flex-1 overflow-y-auto smooth-scroll ${isPremium ? 'dp-content' : ''}`}
           style={{
             minHeight: '0px',
             paddingBottom: 'env(safe-area-inset-bottom, 0px)',
