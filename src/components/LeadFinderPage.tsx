@@ -293,7 +293,7 @@ export default function LeadFinderPage() {
                     </button>
                     <p className="text-xs text-gray-500 dark:text-gray-400 mt-1 flex items-center gap-1">
                       <Info className="w-3 h-3" />
-                      Uses real Google Maps/Places data (business names, phones, addresses, ratings, websites).
+                      Uses real OpenStreetMap data (business names, phones, addresses, websites). 100% free, no API key needed.
                     </p>
                   </div>
                 </div>
@@ -307,7 +307,7 @@ export default function LeadFinderPage() {
                   <div className="bg-amber-50 dark:bg-amber-900/20 border-b border-amber-200 dark:border-amber-800 px-4 py-3 flex items-center gap-3">
                     <Info className="w-5 h-5 text-amber-600 dark:text-amber-400 flex-shrink-0" />
                     <p className="text-sm text-amber-800 dark:text-amber-300 flex-1">
-                      <span className="font-semibold">Real Google Maps Data:</span> These are live businesses from Google Maps (name, phone, address, rating, website). Verify details before outreach.
+                      <span className="font-semibold">Real OpenStreetMap Data:</span> These are live businesses from OpenStreetMap (name, phone, address, website). Verify details before outreach.
                     </p>
                     <button onClick={handleDismissBanner} className="text-amber-600 dark:text-amber-400 hover:text-amber-800 dark:hover:text-amber-200 flex-shrink-0">
                       <XCircle className="w-4 h-4" />
