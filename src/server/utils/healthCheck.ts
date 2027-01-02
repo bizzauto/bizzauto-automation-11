@@ -4,6 +4,7 @@
  */
 
 import { prisma } from '../db.js';
+import v8 from 'node:v8';
 
 interface HealthCheckResult {
   status: 'healthy' | 'degraded' | 'unhealthy';
@@ -70,17 +71,19 @@ async function checkRedis(): Promise<CheckResult> {
 
 /**
  * Check memory usage
+ * Compares heapUsed against the actual V8 heap limit (max-old-space-size),
+ * not heapTotal (which is just the currently-allocated chunk and grows dynamically).
  */
 function checkMemory(): CheckResult {
   const memUsage = process.memoryUsage();
   const heapUsedMB = Math.round(memUsage.heapUsed / 1024 / 1024);
-  const heapTotalMB = Math.round(memUsage.heapTotal / 1024 / 1024);
+  const heapLimitMB = Math.round(v8.getHeapStatistics().heap_size_limit / 1024 / 1024);
   const rssUsedMB = Math.round(memUsage.rss / 1024 / 1024);
-  const usagePercent = Math.round((heapUsedMB / heapTotalMB) * 100);
+  const usagePercent = heapLimitMB > 0 ? Math.round((heapUsedMB / heapLimitMB) * 100) : 0;
 
   return {
-    status: usagePercent > 90 ? 'error' : usagePercent > 70 ? 'degraded' : 'ok',
-    message: `Heap: ${heapUsedMB}/${heapTotalMB}MB (${usagePercent}%), RSS: ${rssUsedMB}MB`,
+    status: usagePercent > 90 ? 'error' : usagePercent > 75 ? 'degraded' : 'ok',
+    message: `Heap: ${heapUsedMB}/${heapLimitMB}MB (${usagePercent}%), RSS: ${rssUsedMB}MB`,
   };
 }
 
